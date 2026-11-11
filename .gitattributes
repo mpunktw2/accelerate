@@ -1,0 +1,6 @@
+# Unix wrapper script must keep LF line endings
+gradlew text eol=lf
+# Windows batch files must keep CRLF line endings
+*.bat text eol=crlf
+# Wrapper jar is binary
+*.jar binary

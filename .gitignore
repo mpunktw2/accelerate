@@ -1,0 +1,22 @@
+# Build output (all levels)
+build/
+# Gradle cache and Kotlin compiler data
+.gradle/
+.kotlin/
+# Machine-specific SDK path
+local.properties
+# Android Studio / IntelliJ project files
+.idea/
+*.iml
+# Android Studio captures (profiler, layout inspector)
+captures/
+# Native build intermediates
+.externalNativeBuild/
+.cxx/
+# Signing keys and their passwords (precaution)
+*.jks
+*.keystore
+keystore.properties
+# OS files
+Thumbs.db
+.DS_Store

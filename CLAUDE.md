@@ -1,0 +1,51 @@
+# WiMa Accelerate – Android app
+
+## Project
+Kotlin, Jetpack Compose, one module `app`, one activity, package `at.wima.accelerate`. Measures acceleration
+with a WitMotion WT901 BLE sensor for athletics training. Built step by step; each story is small and must be
+testable on the device.
+
+## Working with the owner
+- The owner treats the code as a black box: he does not review Kotlin code, he tests behaviour on the device.
+- Reports to him are in German and in plain language (what to do on the phone, what he should see).
+- KISS/YAGNI. Implement exactly the briefing's scope, nothing more. Deviations from the briefing must be
+  approved before implementing.
+- Do not commit; the owner commits after acceptance.
+
+## Code conventions
+- Comments, log messages and error messages in English.
+- No silent paths: every skipped or rejected processing step is visible with a reason (log and, where it
+  matters to the user, on screen). No silent fallback values.
+- Meaningful logging for `logcat`, tag `Accelerate`.
+- No test hooks in production code; constants as `const val` / companion constants instead of switches.
+- Unit tests for logic (calculation, parsing); run with `gradlew test`.
+- `continue`/`break`/early `return` are allowed here (unlike the desktop project).
+- Version: `versionCode` = story number, `versionName = "0.1 (NN)"` in `app/build.gradle.kts`.
+
+## Build and install
+- Versions (Story 38): AGP 9.5.1, Gradle 9.6.1 (wrapper), Kotlin 2.4.21, Compose BOM 2026.09.00,
+  compileSdk/targetSdk 37, minSdk 30. All versions are in `gradle/libs.versions.toml`.
+- Device: Galaxy S20 FE (SM-G780F, Android 13), serial `RF8NA2TFH2Y`, USB debugging.
+- JDK: the machine-wide `JAVA_HOME` points to Java 8 (desktop system) and must not be changed. Set it per
+  command to the JDK bundled with Android Studio (JBR 25):
+  - cmd: `set "JAVA_HOME=C:\Program Files\Android\Android Studio\jbr" && .\gradlew.bat assembleDebug`
+  - PowerShell: `$env:JAVA_HOME='C:\Program Files\Android\Android Studio\jbr'; .\gradlew.bat assembleDebug`
+  - Use `.\gradlew.bat`, not `gradlew.bat`: in the Claude Code shell `NoDefaultCurrentDirectoryInExePath=1`
+    is set, so cmd does not find programs in the current directory without `.\`.
+- `local.properties` (not versioned) holds `sdk.dir=C\:\\Users\\mpunk\\AppData\\Local\\Android\\Sdk`;
+  `ANDROID_HOME` is not set.
+- Install: same JAVA_HOME prefix, then `.\gradlew.bat installDebug`
+- `adb` is not in `PATH`; always use the full path:
+  - Devices: `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe devices`
+  - Start: `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe -s RF8NA2TFH2Y shell am start -n at.wima.accelerate/.MainActivity`
+  - Log: `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe -s RF8NA2TFH2Y logcat -d -s Accelerate`
+  - Screenshot (never into the repo): `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe -s RF8NA2TFH2Y exec-out screencap -p > <scratch>\screen.png`
+  - In PowerShell write `$env:LOCALAPPDATA\...\adb.exe` and call it with `&`.
+
+## Reference system (read-only)
+- Desktop app `S:\accelerate\0pgm\src\accelerate` (Java 8) and BLE bridge `S:\accelerate\0pgm\src\Wt901BleBridge`
+  (C#) are frozen and read-only. Never write to the desktop or bridge repos.
+- Reference extracts from them are written here to `claude/storyNNN_referenz.md`.
+
+## Files under `claude/`
+`storyNNN_briefing.md`, `_referenz.md`, `_auszug.md`, `_bericht_vorab.md`, `_bericht.md`. They are versioned.
