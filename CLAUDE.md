@@ -58,5 +58,13 @@ testable on the device.
 - Reference extracts from them are written here to `claude/storyNNN_referenz.md`.
 
 ## Files under `claude/`
-`storyNNN_briefing.md`, `_referenz.md`, `_auszug.md`, `_bericht_vorab.md`, `_bericht.md`. They are versioned.
-The answer to a briefing (verifications and plan) always goes to claude/storyNN_plan.md (replaces _bericht_vorab.md).
+All files under `claude/` are versioned.
+- From Story 42 on: story files are named `storyNN_<n>_<dokumentart>.md` (e.g. `story42_1_referenz.md`,
+  `story42_2_briefing.md`, `story42_3_plan.md`, `story42_4_bericht.md`). `n` counts strictly in the order the
+  files are created: highest existing number of that story + 1. No fixed number per document type.
+- Own files only for reference, briefing, plan and report. Evaluations, measurements, axis/fall tests and
+  addenda (Nachträge) go as sections into the story's report, not into separate files.
+- The answer to a briefing (verifications and plan) always goes to its own plan file
+  (`storyNN_<n>_plan.md`), never only to the plan-mode file.
+- Up to Story 41 the old names (`storyNN_briefing.md`, `_referenz.md`, `_plan.md`, `_bericht.md`, …) stay as
+  they are.

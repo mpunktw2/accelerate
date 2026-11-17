@@ -23,98 +23,182 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var viewModel: SensorViewModel
 
-    /** True when the permission dialog was opened by "Verbinden" (connect after granting). */
-    private var connectAfterPermission = false
+    /** What started the connection checks; decides how far the checks go (system dialogs only on a tap). */
+    private enum class Trigger { CONNECT, START, AUTO }
+
+    /** Trigger waiting for the permission or Bluetooth dialog; null = permission dialog at app start. */
+    private var pendingTrigger: Trigger? = null
+    private var permissionDialogOpen = false
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            permissionDialogOpen = false
             for ((permission, granted) in result) {
                 Log.i(LOG_TAG, "PERMISSION ${permission.substringAfterLast('.')} granted=$granted")
             }
-            val connect = connectAfterPermission
-            connectAfterPermission = false
+            val trigger = pendingTrigger ?: Trigger.AUTO
+            pendingTrigger = null
             if (missingPermissions().isNotEmpty()) {
                 showPermissionMissing()
                 return@registerForActivityResult
             }
-            if (connect) onConnectClicked() else viewModel.showInfo("Getrennt")
+            // The app is visible while the dialog is answered, so the start dialog leads to an automatic connect
+            connectWithChecks(trigger)
         }
 
     private val enableBluetoothLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val enabled = result.resultCode == Activity.RESULT_OK
-            Log.i(LOG_TAG, "bluetooth enable dialog result: enabled=$enabled")
-            if (enabled) {
-                viewModel.showInfo("Getrennt (Bluetooth eingeschaltet – bitte „Verbinden“ tippen)")
-            } else {
+            val trigger = pendingTrigger
+            pendingTrigger = null
+            Log.i(LOG_TAG, "bluetooth enable dialog result: enabled=$enabled trigger=$trigger")
+            if (!enabled) {
                 viewModel.showError("Bluetooth ist aus – Einschalten abgelehnt")
+            } else if (trigger == Trigger.START || trigger == Trigger.CONNECT) {
+                connectWithChecks(trigger)
+            } else {
+                viewModel.showInfo("Getrennt (Bluetooth eingeschaltet – bitte „Verbinden“ tippen)")
             }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // onCreate also runs on every rotation; log the start only once per process
+        // onCreate also runs on configuration changes; log the start only once per process
         if (!startLogged) {
             startLogged = true
             Log.i(LOG_TAG, "App started, version ${BuildConfig.VERSION_NAME}, SDK ${Build.VERSION.SDK_INT}")
         }
         viewModel = ViewModelProvider(this)[SensorViewModel::class.java]
 
-        // First start: ask for the Bluetooth permissions right away (not again after rotation)
+        // First start: ask for the Bluetooth permissions right away (not again after a configuration change)
         if (savedInstanceState == null) {
             val missing = missingPermissions()
             if (missing.isNotEmpty()) {
                 Log.i(LOG_TAG, "permissions missing at start: ${missing.joinToString { it.substringAfterLast('.') }}")
+                pendingTrigger = null
+                permissionDialogOpen = true
                 permissionLauncher.launch(missing.toTypedArray())
             }
         }
 
+        val actions = ScreenActions(
+            onStartStop = ::onStartStopClicked,
+            onConnect = {
+                viewModel.clearManualDisconnect("connect")
+                connectWithChecks(Trigger.CONNECT)
+            },
+            onDisconnect = viewModel::disconnectByUser,
+            onCalibrate = viewModel::startCalibration,
+            onCancelCalibration = viewModel::cancelCalibration,
+            onClearCalibration = viewModel::clearCalibration,
+            onToggleCurve = viewModel::toggleCurve,
+            onToggleDetails = viewModel::toggleDetails,
+            onZoom = viewModel::zoom,
+            onPan = viewModel::pan,
+            onResetView = viewModel::resetView,
+        )
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     SensorScreen(
                         ui = viewModel.ui,
+                        recording = viewModel.recording,
                         versionName = BuildConfig.VERSION_NAME,
-                        onConnect = ::onConnectClicked,
-                        onDisconnect = viewModel::disconnectByUser,
-                        onCalibrate = viewModel::startCalibration,
-                        onCancelCalibration = viewModel::cancelCalibration,
-                        onClearCalibration = viewModel::clearCalibration,
+                        actions = actions,
                     )
                 }
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        autoConnect()
+    }
+
     override fun onStop() {
         super.onStop()
-        // Rotation also stops the activity; only a real background/exit ends the connection
+        // A configuration change also stops the activity; only a real background/exit ends the connection
         if (!isChangingConfigurations) {
             viewModel.onAppBackground()
         }
     }
 
-    /** Checks permissions, Bluetooth and (Android 11) location, then connects. */
-    private fun onConnectClicked() {
+    /** App became visible: connect without asking, unless a reason speaks against it (logged). */
+    private fun autoConnect() {
+        if (viewModel.ui.phase != Phase.IDLE) {
+            Log.i(LOG_TAG, "CONN auto skipped: phase=${viewModel.ui.phase}")
+            return
+        }
+        if (permissionDialogOpen) {
+            Log.i(LOG_TAG, "CONN auto skipped: permission dialog open")
+            return
+        }
+        connectWithChecks(Trigger.AUTO)
+    }
+
+    private fun onStartStopClicked() {
+        val ui = viewModel.ui
+        when {
+            ui.measuring -> viewModel.stopMeasurement("user")
+            ui.phase == Phase.CONNECTED -> viewModel.startMeasurement()
+            ui.phase == Phase.CONNECTING -> viewModel.requestStartAfterConnect()
+            else -> {
+                viewModel.clearManualDisconnect("start")
+                viewModel.requestStartAfterConnect()
+                connectWithChecks(Trigger.START)
+            }
+        }
+    }
+
+    /**
+     * Checks permissions, Bluetooth and (Android 11) location, then connects. System dialogs only for a tap
+     * ([Trigger.CONNECT], [Trigger.START]); [Trigger.AUTO] only shows the reason.
+     */
+    private fun connectWithChecks(trigger: Trigger) {
+        val auto = trigger == Trigger.AUTO
+        if (auto && viewModel.manualDisconnect) {
+            Log.i(LOG_TAG, "CONN auto skipped: manual disconnect")
+            viewModel.showManualDisconnect()
+            return
+        }
         val missing = missingPermissions()
         if (missing.isNotEmpty()) {
+            if (auto) {
+                Log.i(LOG_TAG, "CONN auto skipped: permissions missing")
+                showPermissionMissing()
+                return
+            }
             Log.i(LOG_TAG, "connect: permissions missing: ${missing.joinToString { it.substringAfterLast('.') }}")
-            connectAfterPermission = true
+            pendingTrigger = trigger
+            permissionDialogOpen = true
             permissionLauncher.launch(missing.toTypedArray())
             return
         }
         val adapter = getSystemService(BluetoothManager::class.java)?.adapter
         if (adapter == null) {
-            Log.i(LOG_TAG, "connect: no bluetooth adapter")
+            Log.i(LOG_TAG, "connect: no bluetooth adapter (trigger=$trigger)")
             viewModel.showError("Kein Bluetooth auf diesem Gerät")
             return
         }
         if (!adapter.isEnabled) {
-            Log.i(LOG_TAG, "connect: bluetooth is off, offering the system dialog")
-            viewModel.showError("Bluetooth ist aus")
+            if (auto) {
+                Log.i(LOG_TAG, "CONN auto skipped: bluetooth off")
+                viewModel.showInfo("Bluetooth ist aus – „Verbinden“ tippen")
+                return
+            }
+            Log.i(LOG_TAG, "connect: bluetooth is off, offering the system dialog (trigger=$trigger)")
+            // Not showError for START: that would cancel the pending start before the dialog is answered
+            if (trigger == Trigger.START) {
+                viewModel.showInfo("Bluetooth ist aus")
+            } else {
+                viewModel.showError("Bluetooth ist aus")
+            }
             try {
+                pendingTrigger = trigger
                 enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
             } catch (e: SecurityException) {
+                pendingTrigger = null
                 Log.i(LOG_TAG, "bluetooth enable dialog not allowed: ${e.message}")
                 viewModel.showError("Bluetooth ist aus – bitte in den Einstellungen einschalten")
             }
@@ -123,12 +207,12 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             val location = getSystemService(LocationManager::class.java)
             if (location != null && !location.isLocationEnabled) {
-                Log.i(LOG_TAG, "connect: location is off (needed for BLE scan on Android 11)")
+                Log.i(LOG_TAG, (if (auto) "CONN auto skipped: " else "connect: ") + "location is off (Android 11)")
                 viewModel.showError("Standort ist aus – unter Android 11 für die Bluetooth-Suche nötig")
                 return
             }
         }
-        viewModel.connect()
+        viewModel.connect(auto = auto)
     }
 
     private fun requiredPermissions(): List<String> =
