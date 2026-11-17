@@ -16,22 +16,40 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import at.wima.accelerate.MainActivity.Companion.LOG_TAG
+import at.wima.accelerate.sensor.AxisCalibration
+import at.wima.accelerate.sensor.CalibrationCalculator
+import at.wima.accelerate.sensor.CalibrationProcedure
 import at.wima.accelerate.sensor.SampleStatistics
 import at.wima.accelerate.sensor.Sample
 import at.wima.accelerate.sensor.StatsSnapshot
 import at.wima.accelerate.sensor.Wt901BleClient
 import at.wima.accelerate.sensor.Wt901Parser
 import at.wima.accelerate.sensor.formatStatsLine
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 enum class Phase { IDLE, CONNECTING, CONNECTED }
 
-/** Everything the screen shows. Values of the last connection stay visible after it ended. */
+/**
+ * Everything the screen shows. Values of the last connection stay visible after it ended.
+ * [lastSample] is already transformed with the active calibration (raw when there is none).
+ */
 data class UiState(
     val phase: Phase = Phase.IDLE,
     val statusText: String = "Getrennt",
     val lastSample: Sample? = null,
     val stats: StatsSnapshot? = null,
     val disconnects: Int = 0,
+    /** "Kalibrierung: keine" or "Kalibriert am … um … (Schwerkraft … g)". */
+    val calibrationStatus: String = "Kalibrierung: keine",
+    val calibrated: Boolean = false,
+    val calibrationRunning: Boolean = false,
+    /** Instruction of the running calibration step (with countdown). */
+    val calibrationStep: String? = null,
+    /** Result of the last calibration action (success, rejection, abort, cleared). */
+    val calibrationMessage: String? = null,
 )
 
 /**
@@ -50,7 +68,15 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     private var disconnects = 0
     private var tapNanos = 0L
     private var stats: SampleStatistics? = null
-    private var lastSample: Sample? = null
+    /** Last raw sample; shown transformed with the active calibration. */
+    private var lastRawSample: Sample? = null
+
+    private val store = CalibrationStore(app)
+    private var calibration: AxisCalibration? = null
+
+    /** Reason why the stored calibration was not usable (shown until a new calibration). */
+    private var storedInvalidTextDe: String? = null
+    private var procedure: CalibrationProcedure? = null
     private var rejectedLogged = 0
     private var lastStatsLogNanos = 0L
 
@@ -60,7 +86,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             val now = SystemClock.elapsedRealtimeNanos()
             val s = stats ?: return
             val snapshot = s.snapshot(now)
-            ui = ui.copy(lastSample = lastSample, stats = snapshot)
+            procedure?.let { handleStep(it, it.onTime(now)) }
+            ui = ui.copy(lastSample = displayedSample(), stats = snapshot)
             if (now - lastStatsLogNanos >= STATS_LOG_INTERVAL_NANOS) {
                 lastStatsLogNanos = now
                 Log.i(LOG_TAG, formatStatsLine("periodic", connectionId, snapshot, disconnects))
@@ -96,6 +123,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         } else {
             app.registerReceiver(bluetoothStateReceiver, filter)
         }
+        loadCalibration()
     }
 
     // ------------------------------------------------------------------ actions from the activity
@@ -109,6 +137,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         connectionId++
         tapNanos = SystemClock.elapsedRealtimeNanos()
         Log.i(LOG_TAG, "CONN $connectionId connect tapped")
+        lastRawSample = null
         ui = ui.copy(lastSample = null, stats = null)
         setStatus(Phase.CONNECTING, "Verbinde … (suche Sensor)")
         client.connect(connectionId, tapNanos)
@@ -160,7 +189,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     override fun onConnected() {
         val now = SystemClock.elapsedRealtimeNanos()
         stats = SampleStatistics(now)
-        lastSample = null
+        lastRawSample = null
         rejectedLogged = 0
         lastStatsLogNanos = now
         val snapshot = stats!!.snapshot(now)
@@ -182,7 +211,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val result = Wt901Parser.parse(bytes, timestampNanos)
         for (sample in result.samples) {
             s.onSample(sample.timestampNanos)
-            lastSample = sample
+            lastRawSample = sample
+            procedure?.let { handleStep(it, it.onSample(sample)) }
         }
         for (block in result.rejected) {
             s.onRejected(block.reason)
@@ -215,11 +245,152 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         endConnection("lost", status, text)
     }
 
+    // ------------------------------------------------------------------ calibration
+
+    fun startCalibration() {
+        if (ui.phase != Phase.CONNECTED || procedure != null) {
+            Log.i(LOG_TAG, "CALIB start ignored, phase=${ui.phase} running=${procedure != null}")
+            return
+        }
+        val p = CalibrationProcedure(SystemClock.elapsedRealtimeNanos())
+        procedure = p
+        Log.i(LOG_TAG, "CALIB start conn=$connectionId previous=${if (calibration != null) "calibrated" else "none"}")
+        ui = ui.copy(calibrationRunning = true, calibrationMessage = null)
+        handleStep(p, p.step())
+    }
+
+    fun cancelCalibration() {
+        abortCalibration("user")
+    }
+
+    fun clearCalibration() {
+        if (procedure != null || calibration == null) {
+            Log.i(LOG_TAG, "CALIB clear ignored, running=${procedure != null} calibrated=${calibration != null}")
+            return
+        }
+        val removed = store.clear()
+        calibration = null
+        Log.i(LOG_TAG, "CALIB cleared stored_removed=$removed")
+        val message = if (removed) {
+            "Kalibrierung gelöscht – Rohwerte"
+        } else {
+            "Kalibrierung gelöscht, aber der gespeicherte Eintrag ließ sich nicht entfernen (kommt nach Neustart wieder)"
+        }
+        ui = ui.copy(calibrationMessage = message)
+        refreshCalibrationUi()
+    }
+
+    /** Ends a running calibration without result; the previous calibration stays. */
+    private fun abortCalibration(reason: String) {
+        if (procedure == null) return
+        procedure = null
+        Log.i(LOG_TAG, "CALIB abort reason=$reason, previous calibration kept")
+        val why = when (reason) {
+            "connection" -> " (Verbindung beendet)"
+            "background" -> " (App im Hintergrund)"
+            else -> ""
+        }
+        ui = ui.copy(
+            calibrationRunning = false,
+            calibrationStep = null,
+            calibrationMessage = "Kalibrierung abgebrochen$why${keptSuffix()}",
+        )
+    }
+
+    private fun handleStep(p: CalibrationProcedure, step: CalibrationProcedure.Step) {
+        for (line in p.drainLog()) Log.i(LOG_TAG, line)
+        val text = when (step) {
+            is CalibrationProcedure.Step.Prepare -> String.format(
+                DE, "Sensor so anbringen, wie er verwendet wird. Gleich %.0f Sekunden still halten … %d",
+                CalibrationCalculator.STILL_DURATION_S, step.secondsLeft,
+            )
+            is CalibrationProcedure.Step.Still -> "Still halten … ${step.secondsLeft}"
+            is CalibrationProcedure.Step.Move ->
+                "Jetzt zügig in Bewegungsrichtung anschieben (noch ${step.secondsLeft} s)"
+            is CalibrationProcedure.Step.Finished -> {
+                finishCalibration(step.outcome)
+                return
+            }
+        }
+        if (text != ui.calibrationStep) ui = ui.copy(calibrationStep = text)
+    }
+
+    private fun finishCalibration(outcome: CalibrationProcedure.Outcome) {
+        procedure = null
+        val message = when (outcome) {
+            is CalibrationProcedure.Outcome.Rejected -> {
+                Log.i(LOG_TAG, "CALIB result reject reason=${outcome.rejection.key}")
+                "Kalibrierung nicht übernommen: ${outcome.rejection.textDe}${keptSuffix()}"
+            }
+            is CalibrationProcedure.Outcome.Success -> {
+                val c = outcome.calibration(System.currentTimeMillis())
+                val invalid = c.validate()
+                if (invalid != null) {
+                    Log.i(LOG_TAG, "CALIB result reject reason=internal_${invalid.key} ${c.format()}")
+                    "Kalibrierung nicht übernommen: interner Fehler (${invalid.textDe})${keptSuffix()}"
+                } else {
+                    calibration = c
+                    storedInvalidTextDe = null
+                    Log.i(LOG_TAG, "CALIB result ok ${c.format()}")
+                    val saved = store.save(c)
+                    Log.i(LOG_TAG, "CALIB saved ok=$saved")
+                    String.format(DE, "Kalibriert – Schwerkraft %.2f g, Bewegungsrichtung erkannt", c.gravityG) +
+                        if (saved) "" else " (Speichern fehlgeschlagen – gilt nur bis zum Schließen der App)"
+                }
+            }
+        }
+        ui = ui.copy(calibrationRunning = false, calibrationStep = null, calibrationMessage = message)
+        refreshCalibrationUi()
+    }
+
+    private fun keptSuffix() =
+        if (calibration != null) " – vorige Kalibrierung bleibt" else " – weiterhin keine Kalibrierung"
+
+    private fun loadCalibration() {
+        when (val r = store.load()) {
+            is CalibrationStore.LoadResult.None -> Log.i(LOG_TAG, "CALIB load none")
+            is CalibrationStore.LoadResult.Loaded -> {
+                calibration = r.calibration
+                Log.i(LOG_TAG, "CALIB load ok ${r.calibration.format()}")
+            }
+            is CalibrationStore.LoadResult.Invalid -> {
+                storedInvalidTextDe = r.invalid.textDe
+                Log.i(LOG_TAG, "CALIB load invalid reason=${r.invalid.key} stored=${r.stored}")
+            }
+        }
+        refreshCalibrationUi()
+    }
+
+    private fun refreshCalibrationUi() {
+        val c = calibration
+        val status = if (c != null) {
+            val time = Instant.ofEpochMilli(c.calibratedAtMillis).atZone(ZoneId.systemDefault())
+            String.format(
+                DE, "Kalibriert am %s um %s (Schwerkraft %.2f g)",
+                DAY_FORMAT.format(time), TIME_FORMAT.format(time), c.gravityG,
+            )
+        } else {
+            "Kalibrierung: keine" + (storedInvalidTextDe?.let { " (gespeicherte Kalibrierung unlesbar: $it)" } ?: "")
+        }
+        ui = ui.copy(
+            calibrationStatus = status,
+            calibrated = c != null,
+            lastSample = displayedSample() ?: ui.lastSample,
+        )
+    }
+
+    /** Last raw sample transformed with the active calibration; raw without calibration. */
+    private fun displayedSample(): Sample? {
+        val raw = lastRawSample ?: return null
+        return calibration?.apply(raw) ?: raw
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** Writes the summary line and freezes the last values on screen. */
     private fun endConnection(end: String, status: Int?, statusText: String) {
         handler.removeCallbacks(tick)
+        abortCalibration(if (end == "background") "background" else "connection")
         val s = stats
         if (s != null) {
             val snapshot = s.snapshot(SystemClock.elapsedRealtimeNanos())
@@ -229,7 +400,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
                 "max_no_sample_ms" to (snapshot.maxNoSampleNanos / 1_000_000).toString(),
             )
             Log.i(LOG_TAG, formatStatsLine("summary", connectionId, snapshot, disconnects, extras))
-            ui = ui.copy(stats = snapshot, lastSample = lastSample)
+            ui = ui.copy(stats = snapshot, lastSample = displayedSample())
         }
         stats = null
         setStatus(Phase.IDLE, statusText)
@@ -243,6 +414,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
 
     override fun onCleared() {
         handler.removeCallbacks(tick)
+        abortCalibration("viewmodel_cleared")
         client.closeNow("viewmodel cleared")
         getApplication<Application>().unregisterReceiver(bluetoothStateReceiver)
         super.onCleared()
@@ -257,6 +429,9 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     }
 
     companion object {
+        private val DE = Locale.GERMANY
+        private val DAY_FORMAT = DateTimeFormatter.ofPattern("dd.MM.", DE)
+        private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm", DE)
         const val DISPLAY_INTERVAL_MS = 100L
         const val STATS_LOG_INTERVAL_NANOS = 10_000_000_000L
         const val MAX_REJECTED_LOGGED = 20

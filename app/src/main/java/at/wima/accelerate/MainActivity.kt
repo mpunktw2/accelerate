@@ -77,6 +77,9 @@ class MainActivity : ComponentActivity() {
                         versionName = BuildConfig.VERSION_NAME,
                         onConnect = ::onConnectClicked,
                         onDisconnect = viewModel::disconnectByUser,
+                        onCalibrate = viewModel::startCalibration,
+                        onCancelCalibration = viewModel::cancelCalibration,
+                        onClearCalibration = viewModel::clearCalibration,
                     )
                 }
             }

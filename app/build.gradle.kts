@@ -12,8 +12,8 @@ android {
         minSdk = 30
         targetSdk = 37
         // versionCode = story number (see how2deploy_android.md)
-        versionCode = 40
-        versionName = "0.1 (40)"
+        versionCode = 41
+        versionName = "0.1 (41)"
     }
 
     compileOptions {

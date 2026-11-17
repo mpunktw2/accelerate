@@ -42,6 +42,9 @@ fun SensorScreen(
     versionName: String,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
+    onCalibrate: () -> Unit,
+    onCancelCalibration: () -> Unit,
+    onClearCalibration: () -> Unit,
 ) {
     // Keep the screen on while connecting or connected
     val view = LocalView.current
@@ -91,6 +94,9 @@ fun SensorScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+        CalibrationBlock(ui, onCalibrate, onCancelCalibration, onClearCalibration)
+
+        Spacer(modifier = Modifier.height(8.dp))
         Text("Statistik seit dem Verbinden", style = MaterialTheme.typography.titleMedium)
         if (stats == null) {
             Text("–")
@@ -102,6 +108,36 @@ fun SensorScreen(
         Spacer(modifier = Modifier.height(16.dp))
         Text("Accelerate $versionName", style = MaterialTheme.typography.bodySmall)
     }
+}
+
+@Composable
+private fun CalibrationBlock(
+    ui: UiState,
+    onCalibrate: () -> Unit,
+    onCancel: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Text(ui.calibrationStatus, style = MaterialTheme.typography.titleMedium)
+    val step = ui.calibrationStep
+    if (step != null) {
+        Text(step, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    }
+    val message = ui.calibrationMessage
+    if (message != null) {
+        Text(message)
+    }
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Button(
+            onClick = onCalibrate,
+            enabled = ui.phase == Phase.CONNECTED && !ui.calibrationRunning,
+        ) { Text("Kalibrieren") }
+        Spacer(modifier = Modifier.width(12.dp))
+        OutlinedButton(onClick = onCancel, enabled = ui.calibrationRunning) { Text("Abbrechen") }
+    }
+    OutlinedButton(
+        onClick = onClear,
+        enabled = ui.calibrated && !ui.calibrationRunning,
+    ) { Text("Kalibrierung löschen") }
 }
 
 @Composable
