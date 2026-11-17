@@ -12,8 +12,8 @@ android {
         minSdk = 30
         targetSdk = 37
         // versionCode = story number (see how2deploy_android.md)
-        versionCode = 38
-        versionName = "0.1 (38)"
+        versionCode = 40
+        versionName = "0.1 (40)"
     }
 
     compileOptions {
@@ -32,4 +32,5 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.activity.compose)
+    testImplementation(libs.junit)
 }

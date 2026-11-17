@@ -42,6 +42,16 @@ testable on the device.
   - Screenshot (never into the repo): `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe -s RF8NA2TFH2Y exec-out screencap -p > <scratch>\screen.png`
   - In PowerShell write `$env:LOCALAPPDATA\...\adb.exe` and call it with `&`.
 
+## Device
+- Test device Galaxy S20 FE (`RF8NA2TFH2Y`) is a dedicated test device (factory reset 16.11.2026, no private data).
+- Allowed: install/uninstall/start/stop `at.wima.accelerate`, its permissions and app data, read logcat,
+  screenshots for checks.
+- Not allowed: other apps, files on `/sdcard`, permanent changes to system settings (temporary ones like
+  Bluetooth off for a test must be restored).
+- Any other device (e.g. Heli's phone) is private: only in manual mode, only `adb install` of the app, no logcat,
+  no screenshots, no input.
+- `.claude/settings.json` denies `adb pull`, `adb push`, `rm` in `adb shell`, `settings put` and `reboot`.
+
 ## Reference system (read-only)
 - Desktop app `S:\accelerate\0pgm\src\accelerate` (Java 8) and BLE bridge `S:\accelerate\0pgm\src\Wt901BleBridge`
   (C#) are frozen and read-only. Never write to the desktop or bridge repos.
@@ -49,3 +59,4 @@ testable on the device.
 
 ## Files under `claude/`
 `storyNNN_briefing.md`, `_referenz.md`, `_auszug.md`, `_bericht_vorab.md`, `_bericht.md`. They are versioned.
+The answer to a briefing (verifications and plan) always goes to claude/storyNN_plan.md (replaces _bericht_vorab.md).

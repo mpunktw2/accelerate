@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(*adb* pull*)",
+      "Bash(*adb* push*)",
+      "Bash(*adb* shell*rm *)",
+      "Bash(*adb* shell*settings put*)",
+      "Bash(*adb*reboot*)",
+      "PowerShell(*adb* pull*)",
+      "PowerShell(*adb* push*)",
+      "PowerShell(*adb* shell*rm *)",
+      "PowerShell(*adb* shell*settings put*)",
+      "PowerShell(*adb*reboot*)"
+    ]
+  }
+}
