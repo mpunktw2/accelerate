@@ -230,6 +230,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val text = when (step) {
             Wt901BleClient.SetupStep.SCANNING -> "Verbinde … (suche Sensor)"
             Wt901BleClient.SetupStep.CONNECTING -> "Verbinde … (baue Verbindung auf)"
+            Wt901BleClient.SetupStep.RETRYING -> "Verbinde … (zweiter Versuch)"
         }
         setStatus(Phase.CONNECTING, text)
     }
