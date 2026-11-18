@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,7 +80,8 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, action
         onDispose { view.keepScreenOn = false }
     }
 
-    Row(modifier = Modifier.fillMaxSize()) {
+    // Android 15+ draws edge-to-edge (targetSdk >= 35): keep the content clear of system bars and camera cutout
+    Row(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Box(
             modifier = Modifier
                 .weight(1f)

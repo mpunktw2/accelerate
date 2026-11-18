@@ -23,6 +23,9 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var viewModel: SensorViewModel
 
+    /** "49 (Rel)" or "49 (Dev)", shown on screen and in the start log. */
+    private val appVersion = versionLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILD_TYPE)
+
     /** What started the connection checks; decides how far the checks go (system dialogs only on a tap). */
     private enum class Trigger { CONNECT, START, AUTO }
 
@@ -66,7 +69,7 @@ class MainActivity : ComponentActivity() {
         // onCreate also runs on configuration changes; log the start only once per process
         if (!startLogged) {
             startLogged = true
-            Log.i(LOG_TAG, "App started, version ${BuildConfig.VERSION_NAME}, SDK ${Build.VERSION.SDK_INT}")
+            Log.i(LOG_TAG, "App started, version $appVersion, SDK ${Build.VERSION.SDK_INT}")
         }
         viewModel = ViewModelProvider(this)[SensorViewModel::class.java]
 
@@ -103,7 +106,7 @@ class MainActivity : ComponentActivity() {
                     SensorScreen(
                         ui = viewModel.ui,
                         recording = viewModel.recording,
-                        versionName = BuildConfig.VERSION_NAME,
+                        versionName = appVersion,
                         actions = actions,
                     )
                 }
