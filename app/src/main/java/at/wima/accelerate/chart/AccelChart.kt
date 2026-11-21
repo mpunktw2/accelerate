@@ -22,12 +22,14 @@ import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.Recording
 import java.util.Locale
 
-/** Curve colours as in the desktop: ax red, ay green, az blue, aRes black. */
+/** Curve colours as in the desktop: ax red, ay green, az blue, aRes black; barbell: vertical blue, horizontal red. */
 fun Curve.color(): Color = when (this) {
     Curve.AX -> Color(0xFFFF0000)
     Curve.AY -> Color(0xFF008000)
     Curve.AZ -> Color(0xFF0000FF)
     Curve.ARES -> Color(0xFF000000)
+    Curve.AV -> Color(0xFF0000FF)
+    Curve.AH -> Color(0xFFFF0000)
 }
 
 private val GRID = Color(0xFFDDDDDD)
@@ -126,7 +128,8 @@ fun AccelChart(
         val rate = rec.rateHz() ?: return@Canvas
         val stroke = Stroke(width = LINE_WIDTH_DP.dp.toPx())
         clipRect(left, top, right, bottom) {
-            for (curve in Curve.entries) {
+            // Only the curves of the recording's view; checked curves of other views are not drawn
+            for (curve in rec.curves) {
                 if (curve !in visible) continue
                 val pts = Decimator.points(rec.size, rate, { rec.value(curve, it) }, vp.start, vp.end, plotW.toInt())
                 if (pts.size < 2) continue

@@ -1,6 +1,5 @@
 package at.wima.accelerate
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -29,25 +30,37 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import at.wima.accelerate.chart.AccelChart
 import at.wima.accelerate.chart.color
 import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.Recording
+import at.wima.accelerate.measurement.View
+import at.wima.accelerate.sensor.Attitude
+import at.wima.accelerate.sensor.SensorReading
 import at.wima.accelerate.sensor.StatsSnapshot
 import java.util.Locale
 
 private val DE = Locale.GERMANY
 
+/** Lines of the connection status in the right bar (Story 56). */
+private const val STATUS_LINES = 2
+
 private fun g(v: Double) = String.format(DE, "%+.2f g", v)
 private fun d1(v: Double?) = if (v == null) "–" else String.format(DE, "%.1f", v)
 private fun d2(v: Double?) = if (v == null) "–" else String.format(DE, "%.2f", v)
+private fun dps(v: Double) = String.format(DE, "%+.1f °/s", v)
+private fun deg(v: Double) = String.format(DE, "%+.1f °", v)
 
 private fun duration(nanos: Long): String {
     val totalSeconds = nanos / 1_000_000_000L
@@ -63,10 +76,10 @@ class ScreenActions(
     val onCancelCalibration: () -> Unit,
     val onClearCalibration: () -> Unit,
     val onToggleCurve: (Curve) -> Unit,
-    val onToggleDetails: () -> Unit,
     val onZoom: (Double, Double) -> Unit,
     val onPan: (Double) -> Unit,
     val onResetView: () -> Unit,
+    val onSelectView: (View) -> Unit,
 )
 
 /** Landscape layout: chart (large) on the left, narrow bar with status and buttons on the right. */
@@ -88,7 +101,12 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, action
                 .fillMaxHeight(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Row(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, end = 8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ViewSelector(ui, actions)
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = ui.message ?: "",
                         style = MaterialTheme.typography.bodyMedium,
@@ -97,31 +115,23 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, action
                     )
                     Text("Accelerate $versionName", style = MaterialTheme.typography.labelSmall)
                 }
-                AccelChart(
-                    recording = recording,
-                    version = ui.chartVersion,
-                    visible = ui.visible,
-                    viewport = ui.viewport,
-                    yRange = ui.yRange,
-                    gesturesEnabled = !ui.measuring && recording?.durationS() != null,
-                    onZoom = actions.onZoom,
-                    onPan = actions.onPan,
-                    onReset = actions.onResetView,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(4.dp),
-                )
-            }
-            if (ui.showDetails) {
-                DetailsPanel(
-                    ui,
-                    Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 52.dp, top = 32.dp)
-                        .widthIn(max = 340.dp)
-                        .background(Color(0xE6FFFFFF))
-                        .padding(8.dp),
-                )
+                when (ui.view) {
+                    View.DEFAULT, View.BARBELL -> AccelChart(
+                        recording = recording,
+                        version = ui.chartVersion,
+                        visible = ui.visible,
+                        viewport = ui.viewport,
+                        yRange = ui.yRange,
+                        gesturesEnabled = !ui.measuring && recording?.durationS() != null,
+                        onZoom = actions.onZoom,
+                        onPan = actions.onPan,
+                        onReset = actions.onResetView,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp),
+                    )
+                    View.RAW -> RawValuesView(ui, Modifier.fillMaxSize().padding(8.dp))
+                }
             }
             val step = ui.calibrationStep
             if (step != null) {
@@ -142,6 +152,82 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, action
     }
 }
 
+/** Selection of the view at the top; locked (visible, not usable) while measuring, calibrating or starting. */
+@Composable
+private fun ViewSelector(ui: UiState, actions: ScreenActions) {
+    var expanded by remember { mutableStateOf(false) }
+    val locked = ui.measuring || ui.calibrationRunning || ui.startPending
+    Box {
+        OutlinedButton(
+            onClick = { expanded = true },
+            enabled = !locked,
+            modifier = Modifier.height(32.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        ) { Text("${ui.view.label} ▾") }
+        DropdownMenu(expanded = expanded && !locked, onDismissRequest = { expanded = false }) {
+            for (v in View.entries) {
+                DropdownMenuItem(
+                    text = { Text(v.label, fontWeight = if (v == ui.view) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = {
+                        expanded = false
+                        actions.onSelectView(v)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** View "Rohwerte": last raw values, values calculated from them, statistics. */
+@Composable
+private fun RawValuesView(ui: UiState, modifier: Modifier) {
+    Row(
+        modifier = modifier.verticalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        val r = ui.lastReading
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Rohwerte vom Sensor", style = MaterialTheme.typography.labelLarge)
+            RawLines(r)
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Berechnet (aus den Rohwerten)", style = MaterialTheme.typography.labelLarge)
+            CalculatedLines(r)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            StatisticsLines(ui)
+        }
+    }
+}
+
+@Composable
+private fun RawLines(r: SensorReading?) {
+    val s = r?.sample
+    ValueLine("ax", if (s == null) "–" else g(s.ax))
+    ValueLine("ay", if (s == null) "–" else g(s.ay))
+    ValueLine("az", if (s == null) "–" else g(s.az))
+    ValueLine("wx", if (r == null) "–" else dps(r.wx))
+    ValueLine("wy", if (r == null) "–" else dps(r.wy))
+    ValueLine("wz", if (r == null) "–" else dps(r.wz))
+    ValueLine("Roll", if (r == null) "–" else deg(r.roll))
+    ValueLine("Pitch", if (r == null) "–" else deg(r.pitch))
+    ValueLine("Yaw", if (r == null) "–" else deg(r.yaw))
+}
+
+@Composable
+private fun CalculatedLines(r: SensorReading?) {
+    if (r == null) {
+        ValueLine("a vertikal", "–")
+        ValueLine("a horizontal", "–")
+        ValueLine("aRes", "–")
+        return
+    }
+    val (vertical, horizontal) = Attitude.of(r)
+    ValueLine("a vertikal", g(vertical), bold = true)
+    ValueLine("a horizontal", String.format(DE, "%.2f g", horizontal), bold = true)
+    ValueLine("aRes", String.format(DE, "%.2f g", r.sample.aRes))
+}
+
 @Composable
 private fun SideBar(ui: UiState, actions: ScreenActions) {
     val small = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
@@ -156,21 +242,31 @@ private fun SideBar(ui: UiState, actions: ScreenActions) {
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Text(ui.statusText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-        Text(ui.calibrationStatus, style = MaterialTheme.typography.bodySmall)
+        // Story 56: fixed height of two lines, cut with "…"; the full text is in the log ("status: …")
+        Text(
+            ui.statusText,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+            minLines = STATUS_LINES,
+            maxLines = STATUS_LINES,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (ui.view == View.DEFAULT) Text(ui.calibrationStatus, style = MaterialTheme.typography.bodySmall)
         Spacer(modifier = Modifier.height(2.dp))
 
-        val startText = when {
-            ui.measuring -> "Stopp"
-            ui.startPending -> "Start … (verbinde)"
-            else -> "Start"
+        if (ui.view != View.RAW) {
+            val startText = when {
+                ui.measuring -> "Stopp"
+                ui.startPending -> "Start … (verbinde)"
+                else -> "Start"
+            }
+            Button(
+                onClick = actions.onStartStop,
+                enabled = !ui.calibrationRunning && !ui.startPending,
+                modifier = buttonModifier,
+                contentPadding = small,
+            ) { Text(startText) }
         }
-        Button(
-            onClick = actions.onStartStop,
-            enabled = !ui.calibrationRunning && !ui.startPending,
-            modifier = buttonModifier,
-            contentPadding = small,
-        ) { Text(startText) }
         if (ui.phase == Phase.IDLE) {
             OutlinedButton(onClick = actions.onConnect, modifier = buttonModifier, contentPadding = small) {
                 Text("Verbinden")
@@ -179,6 +275,15 @@ private fun SideBar(ui: UiState, actions: ScreenActions) {
             OutlinedButton(onClick = actions.onDisconnect, modifier = buttonModifier, contentPadding = small) {
                 Text("Trennen")
             }
+        }
+        if (ui.view != View.DEFAULT) {
+            if (ui.view == View.BARBELL) {
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
+                    CurveCheck(Curve.AV, ui, actions, Modifier.fillMaxWidth())
+                    CurveCheck(Curve.AH, ui, actions, Modifier.fillMaxWidth())
+                }
+            }
+            return@Column
         }
         OutlinedButton(
             onClick = actions.onCalibrate,
@@ -204,9 +309,6 @@ private fun SideBar(ui: UiState, actions: ScreenActions) {
                 CurveCheck(Curve.ARES, ui, actions, Modifier.weight(1f))
             }
         }
-        OutlinedButton(onClick = actions.onToggleDetails, modifier = buttonModifier, contentPadding = small) {
-            Text(if (ui.showDetails) "Details aus" else "Details")
-        }
     }
 }
 
@@ -218,19 +320,10 @@ private fun CurveCheck(curve: Curve, ui: UiState, actions: ScreenActions, modifi
     }
 }
 
+/** Age of the last value, statistics since connecting and disconnects (view "Rohwerte", formerly "Details"). */
 @Composable
-private fun DetailsPanel(ui: UiState, modifier: Modifier) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        val sample = ui.lastSample
-        if (sample == null) {
-            ValueLine("ax / ay / az", "–")
-            ValueLine("aRes", "–")
-        } else {
-            ValueLine("ax", g(sample.ax))
-            ValueLine("ay", g(sample.ay))
-            ValueLine("az", g(sample.az))
-            ValueLine("aRes", String.format(DE, "%.2f g", sample.aRes), bold = true)
-        }
+private fun StatisticsLines(ui: UiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val stats = ui.stats
         if (ui.phase == Phase.CONNECTED && stats != null) {
             val age = stats.lastSampleAgeNanos

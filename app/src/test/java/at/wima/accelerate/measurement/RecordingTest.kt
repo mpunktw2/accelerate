@@ -80,4 +80,34 @@ class RecordingTest {
         assertEquals(n, r.size)
         assertEquals((n - 1).toDouble(), r.value(Curve.AX, n - 1), 1e-12)
     }
+
+    @Test
+    fun barbellRecordingHoldsVerticalAndHorizontal() {
+        val r = Recording(View.BARBELL.curves)
+        assertEquals(listOf(Curve.AV, Curve.AH), r.curves)
+        r.add(0L, doubleArrayOf(0.5, 0.1))
+        r.add(100_000_000L, doubleArrayOf(-0.3, 0.4))
+        assertEquals(-0.3, r.value(Curve.AV, 1), 1e-12)
+        assertEquals(0.4, r.value(Curve.AH, 1), 1e-12)
+        assertEquals(-0.3, r.min(Curve.AV)!!, 1e-12)
+        assertEquals(0.5, r.max(Curve.AV)!!, 1e-12)
+        assertEquals(10.0, r.rateHz()!!, 1e-9)
+    }
+
+    @Test
+    fun defaultRecordingHasTheFourDefaultCurves() {
+        assertEquals(listOf(Curve.AX, Curve.AY, Curve.AZ, Curve.ARES), Recording().curves)
+        assertEquals(emptyList<Curve>(), View.RAW.curves)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun curveOfAnotherViewIsRefused() {
+        val r = rec(listOf(0L, 100L))
+        r.value(Curve.AV, 0)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun wrongNumberOfValuesIsRefused() {
+        Recording(View.BARBELL.curves).add(0L, doubleArrayOf(1.0))
+    }
 }

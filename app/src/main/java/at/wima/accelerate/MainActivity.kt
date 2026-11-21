@@ -95,10 +95,10 @@ class MainActivity : ComponentActivity() {
             onCancelCalibration = viewModel::cancelCalibration,
             onClearCalibration = viewModel::clearCalibration,
             onToggleCurve = viewModel::toggleCurve,
-            onToggleDetails = viewModel::toggleDetails,
             onZoom = viewModel::zoom,
             onPan = viewModel::pan,
             onResetView = viewModel::resetView,
+            onSelectView = viewModel::selectView,
         )
         setContent {
             MaterialTheme {

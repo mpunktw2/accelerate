@@ -4,57 +4,59 @@ import at.wima.accelerate.sensor.Sample
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-/** The four curves of the chart. [key] is used in logs and preferences. */
-enum class Curve(val key: String, val label: String) {
-    AX("ax", "ax"),
-    AY("ay", "ay"),
-    AZ("az", "az"),
-    ARES("ares", "aRes"),
+/** The curves of the chart and the view they belong to. [key] is used in logs and preferences. */
+enum class Curve(val key: String, val label: String, val view: View) {
+    AX("ax", "ax", View.DEFAULT),
+    AY("ay", "ay", View.DEFAULT),
+    AZ("az", "az", View.DEFAULT),
+    ARES("ares", "aRes", View.DEFAULT),
+    AV("av", "a vertikal", View.BARBELL),
+    AH("ah", "a horizontal", View.BARBELL),
 }
 
+/** Curves of this view, in the order of [Curve]. */
+val View.curves: List<Curve>
+    get() = Curve.entries.filter { it.view == this }
+
 /**
- * Samples of one measurement (start to stop), already transformed with the active calibration.
- * Time of sample i is i / rate; the rate comes from the arrival times over the whole measurement
- * (Story 40: no losses, but arrival times jitter and come bundled). Pure Kotlin.
+ * Samples of one measurement (start to stop) for the [curves] of one view; Default values are already transformed
+ * with the active calibration. Time of sample i is i / rate; the rate comes from the arrival times over the whole
+ * measurement (Story 40: no losses, but arrival times jitter and come bundled). Pure Kotlin.
  */
-class Recording {
-    private var ax = DoubleArray(INITIAL_CAPACITY)
-    private var ay = DoubleArray(INITIAL_CAPACITY)
-    private var az = DoubleArray(INITIAL_CAPACITY)
-    private var ares = DoubleArray(INITIAL_CAPACITY)
+class Recording(val curves: List<Curve> = View.DEFAULT.curves) {
+    private var data = Array(curves.size) { DoubleArray(INITIAL_CAPACITY) }
     private var arrival = LongArray(INITIAL_CAPACITY)
-    private val min = DoubleArray(Curve.entries.size) { Double.POSITIVE_INFINITY }
-    private val max = DoubleArray(Curve.entries.size) { Double.NEGATIVE_INFINITY }
+    private val min = DoubleArray(curves.size) { Double.POSITIVE_INFINITY }
+    private val max = DoubleArray(curves.size) { Double.NEGATIVE_INFINITY }
 
     var size = 0
         private set
 
+    /** Default view: ax, ay, az and aRes = √(ax² + ay² + az²) of [s]. */
     fun add(arrivalNanos: Long, s: Sample) {
+        add(arrivalNanos, doubleArrayOf(s.ax, s.ay, s.az, sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az)))
+    }
+
+    /** One value per curve of this recording, in the order of [curves]. */
+    fun add(arrivalNanos: Long, values: DoubleArray) {
+        require(values.size == curves.size) { "expected ${curves.size} values for $curves, got ${values.size}" }
         if (size == arrival.size) grow()
-        ax[size] = s.ax
-        ay[size] = s.ay
-        az[size] = s.az
-        ares[size] = sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az)
-        arrival[size] = arrivalNanos
-        for (c in Curve.entries) {
-            val v = value(c, size)
-            if (v < min[c.ordinal]) min[c.ordinal] = v
-            if (v > max[c.ordinal]) max[c.ordinal] = v
+        for (k in curves.indices) {
+            val v = values[k]
+            data[k][size] = v
+            if (v < min[k]) min[k] = v
+            if (v > max[k]) max[k] = v
         }
+        arrival[size] = arrivalNanos
         size++
     }
 
-    fun value(curve: Curve, i: Int): Double = when (curve) {
-        Curve.AX -> ax[i]
-        Curve.AY -> ay[i]
-        Curve.AZ -> az[i]
-        Curve.ARES -> ares[i]
-    }
+    fun value(curve: Curve, i: Int): Double = data[index(curve)][i]
 
     /** Smallest value of [curve] so far; null without samples. */
-    fun min(curve: Curve): Double? = if (size == 0) null else min[curve.ordinal]
+    fun min(curve: Curve): Double? = if (size == 0) null else min[index(curve)]
 
-    fun max(curve: Curve): Double? = if (size == 0) null else max[curve.ordinal]
+    fun max(curve: Curve): Double? = if (size == 0) null else max[index(curve)]
 
     fun arrivalNanos(i: Int): Long = arrival[i]
 
@@ -83,12 +85,16 @@ class Recording {
         return maxDiff * 1000.0
     }
 
+    /** Position of [curve] in this recording; a curve of another view is a programming error. */
+    private fun index(curve: Curve): Int {
+        val k = curves.indexOf(curve)
+        require(k >= 0) { "curve ${curve.key} is not part of this recording ($curves)" }
+        return k
+    }
+
     private fun grow() {
         val n = arrival.size * 2
-        ax = ax.copyOf(n)
-        ay = ay.copyOf(n)
-        az = az.copyOf(n)
-        ares = ares.copyOf(n)
+        data = Array(curves.size) { data[it].copyOf(n) }
         arrival = arrival.copyOf(n)
     }
 

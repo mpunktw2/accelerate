@@ -20,7 +20,10 @@ testable on the device.
 - No test hooks in production code; constants as `const val` / companion constants instead of switches.
 - Unit tests for logic (calculation, parsing); run with `gradlew test`.
 - `continue`/`break`/early `return` are allowed here (unlike the desktop project).
-- Version: `versionCode` = story number, `versionName = "0.1 (NN)"` in `app/build.gradle.kts`.
+- Version (deployment process, as of 17.11.2026): version number N is an integer, consecutive and independent of
+  the story numbers. `versionCode = N` and `versionName = "N"` in `app/build.gradle.kts`; the app shows
+  "Accelerate N (Rel)" or "(Dev)". One version = one story commit (may contain several stories); N is increased
+  by 1 per story commit. The story number does not go into the version.
 
 ## Build and install
 - Versions (Story 38): AGP 9.5.1, Gradle 9.6.1 (wrapper), Kotlin 2.4.21, Compose BOM 2026.09.00,
@@ -43,9 +46,16 @@ testable on the device.
   - In PowerShell write `$env:LOCALAPPDATA\...\adb.exe` and call it with `&`.
 
 ## Device
-- Test device Galaxy S20 FE (`RF8NA2TFH2Y`) is a dedicated test device (factory reset 16.11.2026, no private data).
+- Test devices (dedicated, no private data); the same rules apply to both:
+  - Galaxy S20 FE (SM-G780F, Android 13), serial `RF8NA2TFH2Y` (factory reset 16.11.2026).
+  - Galaxy Tab A 10.1 (SM-T510, Android 11), serial `R52N9002ZVV` (reset 19.11.2026, no accounts/data,
+    USB debugging on).
+- When several devices are connected, always address one with `-s <serial>`.
 - Allowed: install/uninstall/start/stop `at.wima.accelerate`, its permissions and app data, read logcat,
   screenshots for checks.
+- Also allowed on the test devices only: simulated input (`adb shell input tap/swipe/text/keyevent`), but only to
+  operate and check `at.wima.accelerate` while the app is in the foreground. Not: other apps, system settings,
+  notifications, quick settings. If an input lands outside the app, stop immediately and report it.
 - Not allowed: other apps, files on `/sdcard`, permanent changes to system settings (temporary ones like
   Bluetooth off for a test must be restored).
 - Any other device (e.g. Heli's phone) is private: only in manual mode, only `adb install` of the app, no logcat,
@@ -55,7 +65,7 @@ testable on the device.
 ## Reference system (read-only)
 - Desktop app `S:\accelerate\0pgm\src\accelerate` (Java 8) and BLE bridge `S:\accelerate\0pgm\src\Wt901BleBridge`
   (C#) are frozen and read-only. Never write to the desktop or bridge repos.
-- Reference extracts from them are written here to `claude/storyNNN_referenz.md`.
+- Reference extracts from them are written here to `claude/storyNN_<n>_referenz.md`.
 
 ## Files under `claude/`
 All files under `claude/` are versioned.

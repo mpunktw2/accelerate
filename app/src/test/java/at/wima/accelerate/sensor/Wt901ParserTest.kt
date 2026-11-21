@@ -8,8 +8,20 @@ class Wt901ParserTest {
 
     private val eps = 1e-9
 
-    /** Builds a 20-byte block 55 <frame> with the given raw 16-bit values for ax, ay, az; rest zero. */
-    private fun block(ax: Int, ay: Int, az: Int, frame: Int = 0x61, header: Int = 0x55): ByteArray {
+    /** Builds a 20-byte block 55 <frame> with the given raw 16-bit values (low byte first). */
+    private fun block(
+        ax: Int,
+        ay: Int,
+        az: Int,
+        frame: Int = 0x61,
+        header: Int = 0x55,
+        wx: Int = 0x1234,
+        wy: Int = 0,
+        wz: Int = 0,
+        roll: Int = 0,
+        pitch: Int = 0,
+        yaw: Int = 0,
+    ): ByteArray {
         val b = ByteArray(20)
         b[0] = header.toByte()
         b[1] = frame.toByte()
@@ -20,7 +32,12 @@ class Wt901ParserTest {
         put(2, ax)
         put(4, ay)
         put(6, az)
-        put(8, 0x1234) // wx etc. must be ignored
+        put(8, wx)
+        put(10, wy)
+        put(12, wz)
+        put(14, roll)
+        put(16, pitch)
+        put(18, yaw)
         return b
     }
 
@@ -50,6 +67,63 @@ class Wt901ParserTest {
         // 00 08 -> 0x0800 -> +1 g; 08 00 would be 0x0008 -> tiny value
         assertEquals(1.0, Wt901Parser.toG(0x00, 0x08), eps)
         assertEquals(8 / 32768.0 * 16, Wt901Parser.toG(0x08, 0x00), eps)
+    }
+
+    @Test
+    fun gyroAndAnglesAreParsedWithTheirScale() {
+        // 0x4000 = 16384 = half scale; 0xC000 = -16384
+        val r = Wt901Parser.parse(
+            block(
+                0, 0, 0x0800,
+                wx = 0x4000, wy = 0xC000, wz = 0x0001,
+                roll = 0x4000, pitch = 0xC000, yaw = 0x7FFF,
+            ),
+            9L,
+        )
+        val x = r.readings.single()
+        assertEquals(9L, x.sample.timestampNanos)
+        assertEquals(1.0, x.sample.az, eps)
+        assertEquals(1000.0, x.wx, eps)
+        assertEquals(-1000.0, x.wy, eps)
+        assertEquals(2000.0 / 32768, x.wz, eps)
+        assertEquals(90.0, x.roll, eps)
+        assertEquals(-90.0, x.pitch, eps)
+        assertEquals(32767 / 32768.0 * 180, x.yaw, eps)
+    }
+
+    @Test
+    fun gyroAndAngleLimits() {
+        val x = Wt901Parser.parse(
+            block(0, 0, 0, wx = 0x8000, wy = 0x7FFF, roll = 0x8000, pitch = 0x7FFF, yaw = 0x8000),
+            0L,
+        ).readings.single()
+        assertEquals(-2000.0, x.wx, eps)
+        assertEquals(32767 / 32768.0 * 2000, x.wy, eps)
+        assertEquals(-180.0, x.roll, eps)
+        assertEquals(32767 / 32768.0 * 180, x.pitch, eps)
+        assertEquals(-180.0, x.yaw, eps)
+    }
+
+    @Test
+    fun eachFieldHasItsOwnOffsetLowByteFirst() {
+        // Value 0x0008 in exactly one field at a time: only that field is non-zero and small (low byte first)
+        val small = 8 / 32768.0
+        val fields = listOf<(SensorReading) -> Double>(
+            { it.sample.ax }, { it.sample.ay }, { it.sample.az },
+            { it.wx }, { it.wy }, { it.wz }, { it.roll }, { it.pitch }, { it.yaw },
+        )
+        val scales = listOf(16.0, 16.0, 16.0, 2000.0, 2000.0, 2000.0, 180.0, 180.0, 180.0)
+        for (k in fields.indices) {
+            val v = IntArray(9).also { it[k] = 0x0008 }
+            val b = block(
+                v[0], v[1], v[2], wx = v[3], wy = v[4], wz = v[5], roll = v[6], pitch = v[7], yaw = v[8],
+            )
+            val x = Wt901Parser.parse(b, 0L).readings.single()
+            for (j in fields.indices) {
+                val expected = if (j == k) small * scales[j] else 0.0
+                assertEquals("field $k, checking $j", expected, fields[j](x), eps)
+            }
+        }
     }
 
     @Test

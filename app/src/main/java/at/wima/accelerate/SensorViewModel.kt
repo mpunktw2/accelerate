@@ -21,11 +21,14 @@ import at.wima.accelerate.chart.YAxis
 import at.wima.accelerate.chart.YRange
 import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.Recording
+import at.wima.accelerate.measurement.View
+import at.wima.accelerate.measurement.curves
+import at.wima.accelerate.sensor.Attitude
 import at.wima.accelerate.sensor.AxisCalibration
 import at.wima.accelerate.sensor.CalibrationCalculator
 import at.wima.accelerate.sensor.CalibrationProcedure
 import at.wima.accelerate.sensor.SampleStatistics
-import at.wima.accelerate.sensor.Sample
+import at.wima.accelerate.sensor.SensorReading
 import at.wima.accelerate.sensor.StatsSnapshot
 import at.wima.accelerate.sensor.Wt901BleClient
 import at.wima.accelerate.sensor.Wt901Parser
@@ -37,14 +40,10 @@ import java.util.Locale
 
 enum class Phase { IDLE, CONNECTING, CONNECTED }
 
-/**
- * Everything the screen shows. Values of the last connection stay visible after it ended.
- * [lastSample] is already transformed with the active calibration (raw when there is none).
- */
+/** Everything the screen shows. Values of the last connection stay visible after it ended. */
 data class UiState(
     val phase: Phase = Phase.IDLE,
     val statusText: String = "Getrennt",
-    val lastSample: Sample? = null,
     val stats: StatsSnapshot? = null,
     val disconnects: Int = 0,
     /** "Kalibrierung: keine" or "Kalibriert am … um … (Schwerkraft … g)". */
@@ -63,7 +62,10 @@ data class UiState(
     val visible: Set<Curve> = DisplayStore.FIRST_START,
     val viewport: TimeViewport = TimeViewport.live(null),
     val yRange: YRange = YAxis.DEFAULT,
-    val showDetails: Boolean = false,
+    /** Selected view (Story 49). */
+    val view: View = View.FIRST_START,
+    /** Last raw reading (all nine values, not calibrated); shown in the view "Rohwerte". */
+    val lastReading: SensorReading? = null,
 )
 
 /**
@@ -82,8 +84,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     private var disconnects = 0
     private var tapNanos = 0L
     private var stats: SampleStatistics? = null
-    /** Last raw sample; shown transformed with the active calibration. */
-    private var lastRawSample: Sample? = null
+    /** Last raw reading with angular velocity and angles (view "Rohwerte"). */
+    private var lastRawReading: SensorReading? = null
 
     private val store = CalibrationStore(app)
     private var calibration: AxisCalibration? = null
@@ -96,6 +98,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
 
     private val displayStore = DisplayStore(app)
     private val connectionStore = ConnectionStore(app)
+    private val viewStore = ViewStore(app)
 
     /** "Trennen" was tapped: no automatic connect until "Verbinden" or "Start" (kept across restarts). */
     var manualDisconnect: Boolean = connectionStore.loadManualDisconnect()
@@ -114,7 +117,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             val s = stats ?: return
             val snapshot = s.snapshot(now)
             procedure?.let { handleStep(it, it.onTime(now)) }
-            ui = ui.copy(lastSample = displayedSample(), stats = snapshot)
+            ui = ui.copy(lastReading = lastRawReading, stats = snapshot)
             if (ui.measuring) updateLiveChart()
             if (now - lastStatsLogNanos >= STATS_LOG_INTERVAL_NANOS) {
                 lastStatsLogNanos = now
@@ -154,6 +157,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         }
         loadCalibration()
         loadDisplay()
+        loadView()
     }
 
     // ------------------------------------------------------------------ actions from the activity
@@ -167,8 +171,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         connectionId++
         tapNanos = SystemClock.elapsedRealtimeNanos()
         Log.i(LOG_TAG, "CONN $connectionId connect ${if (auto) "auto" else "tapped"}")
-        lastRawSample = null
-        ui = ui.copy(lastSample = null, stats = null)
+        lastRawReading = null
+        ui = ui.copy(lastReading = null, stats = null)
         setStatus(Phase.CONNECTING, "Verbinde … (suche Sensor)")
         client.connect(connectionId, tapNanos)
     }
@@ -238,11 +242,16 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     override fun onConnected() {
         val now = SystemClock.elapsedRealtimeNanos()
         stats = SampleStatistics(now)
-        lastRawSample = null
+        lastRawReading = null
         rejectedLogged = 0
         lastStatsLogNanos = now
         val snapshot = stats!!.snapshot(now)
-        ui = ui.copy(phase = Phase.CONNECTED, statusText = "Verbunden", lastSample = null, stats = snapshot)
+        ui = ui.copy(
+            phase = Phase.CONNECTED,
+            statusText = "Verbunden",
+            lastReading = null,
+            stats = snapshot,
+        )
         Log.i(
             LOG_TAG,
             formatStatsLine(
@@ -263,10 +272,11 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val s = stats ?: return
         s.onNotification(bytes.size)
         val result = Wt901Parser.parse(bytes, timestampNanos)
-        for (sample in result.samples) {
+        for (reading in result.readings) {
+            val sample = reading.sample
             s.onSample(sample.timestampNanos)
-            lastRawSample = sample
-            if (ui.measuring) recordSample(sample)
+            lastRawReading = reading
+            if (ui.measuring) recordSample(reading)
             procedure?.let { handleStep(it, it.onSample(sample)) }
         }
         for (block in result.rejected) {
@@ -304,6 +314,10 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     // ------------------------------------------------------------------ calibration
 
     fun startCalibration() {
+        if (ui.view != View.DEFAULT) {
+            Log.i(LOG_TAG, "CALIB start ignored, view=${ui.view.key} (calibration only in default)")
+            return
+        }
         if (ui.phase != Phase.CONNECTED || procedure != null || ui.measuring || startPending) {
             Log.i(
                 LOG_TAG,
@@ -435,17 +449,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         } else {
             "Kalibrierung: keine" + (storedInvalidTextDe?.let { " (gespeicherte Kalibrierung unlesbar: $it)" } ?: "")
         }
-        ui = ui.copy(
-            calibrationStatus = status,
-            calibrated = c != null,
-            lastSample = displayedSample() ?: ui.lastSample,
-        )
-    }
-
-    /** Last raw sample transformed with the active calibration; raw without calibration. */
-    private fun displayedSample(): Sample? {
-        val raw = lastRawSample ?: return null
-        return calibration?.apply(raw) ?: raw
+        ui = ui.copy(calibrationStatus = status, calibrated = c != null)
     }
 
     // ------------------------------------------------------------------ measurement
@@ -469,6 +473,10 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     }
 
     fun startMeasurement() {
+        if (ui.view.curves.isEmpty()) {
+            Log.i(LOG_TAG, "MEAS start ignored, view=${ui.view.key} has no curves")
+            return
+        }
         if (ui.phase != Phase.CONNECTED || ui.measuring || procedure != null) {
             Log.i(
                 LOG_TAG,
@@ -476,9 +484,14 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             )
             return
         }
-        recording = Recording()
+        recording = Recording(ui.view.curves)
         yAxis.reset()
-        Log.i(LOG_TAG, "MEAS start conn=$connectionId calibrated=${if (calibration != null) "yes" else "no"}")
+        val calibrated = when {
+            ui.view != View.DEFAULT -> "not_used"
+            calibration != null -> "yes"
+            else -> "no"
+        }
+        Log.i(LOG_TAG, "MEAS start conn=$connectionId view=${ui.view.key} calibrated=$calibrated")
         ui = ui.copy(
             measuring = true,
             message = null,
@@ -517,7 +530,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
                 if (why.isEmpty()) "" else " – Messung beendet$why"
             else -> String.format(DE, "Messung beendet%s: %d Messwerte, %.1f s, %.2f Hz", why, n, duration, rate)
         }
-        yAxis.recompute(recording, ui.visible)
+        yAxis.recompute(recording, shownCurves(ui.visible))
         logDefaultY()
         ui = ui.copy(
             measuring = false,
@@ -528,15 +541,26 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         )
     }
 
-    private fun recordSample(raw: Sample) {
+    /** Default: calibrated ax/ay/az/aRes as before; barbell: vertical and horizontal from the sensor angles. */
+    private fun recordSample(reading: SensorReading) {
         val rec = recording ?: return
-        val shown = calibration?.apply(raw) ?: raw
-        rec.add(raw.timestampNanos, shown)
+        val raw = reading.sample
+        when (ui.view) {
+            View.DEFAULT -> rec.add(raw.timestampNanos, calibration?.apply(raw) ?: raw)
+            View.BARBELL -> {
+                val (vertical, horizontal) = Attitude.of(reading)
+                rec.add(raw.timestampNanos, doubleArrayOf(vertical, horizontal))
+            }
+            View.RAW -> Unit // no measurement in this view (start is refused)
+        }
     }
+
+    /** Checked curves that belong to the current view. */
+    private fun shownCurves(visible: Set<Curve>): Set<Curve> = visible.filter { it.view == ui.view }.toSet()
 
     private fun updateLiveChart() {
         val rec = recording ?: return
-        yAxis.grow(rec, ui.visible)
+        yAxis.grow(rec, shownCurves(ui.visible))
         ui = ui.copy(
             viewport = TimeViewport.live(rec.durationS(), ui.viewport.end),
             yRange = yAxis.range,
@@ -548,13 +572,9 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val visible = if (curve in ui.visible) ui.visible - curve else ui.visible + curve
         val saved = displayStore.save(visible)
         Log.i(LOG_TAG, "DISPLAY save visible=${visible.joinToString(",") { it.key }} ok=$saved")
-        yAxis.recompute(recording, visible)
+        yAxis.recompute(recording, shownCurves(visible))
         logDefaultY()
         ui = ui.copy(visible = visible, yRange = yAxis.range, chartVersion = ui.chartVersion + 1)
-    }
-
-    fun toggleDetails() {
-        ui = ui.copy(showDetails = !ui.showDetails)
     }
 
     fun zoom(factor: Double, focusS: Double) {
@@ -580,13 +600,69 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     }
 
     private fun loadDisplay() {
-        val stored = displayStore.load()
-        val visible = stored ?: DisplayStore.FIRST_START
+        val loaded = displayStore.load()
+        val notStored = if (loaded.notStored.isEmpty()) {
+            ""
+        } else {
+            " (first start: ${loaded.notStored.joinToString(",") { it.key }})"
+        }
+        Log.i(LOG_TAG, "DISPLAY load visible=${loaded.visible.joinToString(",") { it.key }}$notStored")
+        ui = ui.copy(visible = loaded.visible)
+    }
+
+    // ------------------------------------------------------------------ view
+
+    /** True while the view must not change: measuring, calibrating or a start waiting for the connection. */
+    val viewLocked: Boolean
+        get() = ui.measuring || procedure != null || startPending
+
+    /** Switches the view; a stopped curve is discarded, the connection stays. */
+    fun selectView(view: View) {
+        if (view == ui.view) return
+        if (viewLocked) {
+            Log.i(
+                LOG_TAG,
+                "VIEW change to=${view.key} ignored, measuring=${ui.measuring} calibrating=${procedure != null} " +
+                    "start_pending=$startPending",
+            )
+            return
+        }
+        val discarded = recording != null
+        recording = null
+        yAxis.reset()
+        val saved = viewStore.save(view)
         Log.i(
             LOG_TAG,
-            "DISPLAY load visible=${visible.joinToString(",") { it.key }}" + if (stored == null) " (first start)" else "",
+            "VIEW change from=${ui.view.key} to=${view.key} discarded_curve=${if (discarded) "yes" else "no"} ok=$saved",
         )
-        ui = ui.copy(visible = visible)
+        ui = ui.copy(
+            view = view,
+            message = if (saved) null else "Ansicht gewählt, aber Speichern fehlgeschlagen – gilt nur bis zum Schließen der App",
+            viewport = TimeViewport.live(null),
+            yRange = yAxis.range,
+            chartVersion = ui.chartVersion + 1,
+        )
+    }
+
+    private fun loadView() {
+        val key = viewStore.loadKey()
+        val view = when {
+            key == null -> {
+                Log.i(LOG_TAG, "VIEW load ${View.FIRST_START.key} (first start)")
+                View.FIRST_START
+            }
+            else -> {
+                val v = View.fromKey(key)
+                if (v == null) {
+                    Log.i(LOG_TAG, "VIEW load unknown value=\"$key\" -> ${View.FIRST_START.key}")
+                    View.FIRST_START
+                } else {
+                    Log.i(LOG_TAG, "VIEW load ${v.key}")
+                    v
+                }
+            }
+        }
+        ui = ui.copy(view = view)
     }
 
     private fun fmt(v: Double?, pattern: String) = if (v == null) "na" else String.format(Locale.ROOT, pattern, v)
@@ -612,7 +688,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
                 "max_no_sample_ms" to (snapshot.maxNoSampleNanos / 1_000_000).toString(),
             )
             Log.i(LOG_TAG, formatStatsLine("summary", connectionId, snapshot, disconnects, extras))
-            ui = ui.copy(stats = snapshot, lastSample = displayedSample())
+            ui = ui.copy(stats = snapshot, lastReading = lastRawReading)
         }
         stats = null
         setStatus(Phase.IDLE, statusText)
