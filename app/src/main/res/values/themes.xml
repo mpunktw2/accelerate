@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Platform theme only; the UI itself is styled by Compose MaterialTheme. -->
-    <style name="Theme.Accelerate" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Platform theme only; the UI itself is styled by Compose (AccelerateTheme). Light system bars with dark icons. -->
+    <style name="Theme.Accelerate" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:statusBarColor">@color/app_background</item>
+        <item name="android:navigationBarColor">@color/app_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
 </resources>

@@ -19,4 +19,11 @@ class AppVersionTest {
     fun otherBuildTypeIsShownAsIs() {
         assertEquals("49 (staging)", versionLabel("49", "staging"))
     }
+
+    @Test
+    fun variantFromBuildType() {
+        assertEquals("Dev", versionVariant("debug"))
+        assertEquals("Rel", versionVariant("release"))
+        assertEquals("staging", versionVariant("staging"))
+    }
 }

@@ -29,9 +29,6 @@ class CalibrationStore(context: Context) {
     /** Returns false when the system could not write the value. */
     fun save(calibration: AxisCalibration): Boolean = prefs.edit().putString(KEY, calibration.encode()).commit()
 
-    /** Returns false when the system could not remove the value. */
-    fun clear(): Boolean = prefs.edit().remove(KEY).commit()
-
     companion object {
         const val PREFS_NAME = "calibration"
         const val KEY = "calibration_v1"

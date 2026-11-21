@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only for the platform theme and the launcher icon; the app colours are in ui/theme/Color.kt. -->
+    <color name="app_background">#FAF7F5</color>
+    <color name="ic_launcher_background">#C2410C</color>
+</resources>

@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import at.wima.accelerate.ConnectionStatus
 import at.wima.accelerate.MainActivity.Companion.LOG_TAG
 import java.util.UUID
 
@@ -44,8 +45,8 @@ class Wt901BleClient(
         /** One notification with its receive time (SystemClock.elapsedRealtimeNanos()). */
         fun onNotification(bytes: ByteArray, timestampNanos: Long)
 
-        /** Setup failed before [onConnected]; [reasonDe] is shown to the user (German). */
-        fun onSetupFailed(reasonDe: String, logReason: String)
+        /** Setup failed before [onConnected]; [status] is shown to the user. */
+        fun onSetupFailed(status: ConnectionStatus, logReason: String)
 
         /** An established connection was lost (not requested by the app). */
         fun onConnectionLost(status: Int)
@@ -88,12 +89,12 @@ class Wt901BleClient(
 
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
         if (adapter == null) {
-            fail("Kein Bluetooth auf diesem Gerät", "no bluetooth adapter")
+            fail(ConnectionStatus.noBluetooth(), "no bluetooth adapter")
             return
         }
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
-            fail("Bluetooth ist nicht bereit", "bluetoothLeScanner is null (bluetooth off?)")
+            fail(ConnectionStatus.bluetoothNotReady(), "bluetoothLeScanner is null (bluetooth off?)")
             return
         }
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
@@ -101,7 +102,7 @@ class Wt901BleClient(
             // No hardware filter: an address filter may miss a random address type; the address is compared below.
             scanner.startScan(null, settings, scanCallback)
         } catch (e: SecurityException) {
-            fail("Berechtigung für die Bluetooth-Suche fehlt", "startScan SecurityException: ${e.message}")
+            fail(ConnectionStatus.scanPermissionMissing(), "startScan SecurityException: ${e.message}")
             return
         }
         state = State.SCANNING
@@ -172,7 +173,7 @@ class Wt901BleClient(
                 if (state != State.SCANNING) return@post
                 handler.removeCallbacks(scanTimeout)
                 state = State.IDLE
-                fail("Bluetooth-Suche fehlgeschlagen (Code $errorCode)", "scan failed, errorCode=$errorCode")
+                fail(ConnectionStatus.scanFailed(errorCode), "scan failed, errorCode=$errorCode")
             }
         }
     }
@@ -201,7 +202,7 @@ class Wt901BleClient(
             ""
         }
         fail(
-            "Sensor nicht gefunden – aus, außer Reichweite oder mit anderem Gerät verbunden",
+            ConnectionStatus.sensorNotFound(),
             "scan timeout after $SCAN_TIMEOUT_MS ms, sensor not seen, other_devices_seen=${seenOtherDevices.size}$hint",
         )
     }
@@ -228,12 +229,12 @@ class Wt901BleClient(
             gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
         } catch (e: SecurityException) {
             closeNow("connectGatt SecurityException")
-            fail("Berechtigung für die Bluetooth-Verbindung fehlt", "connectGatt SecurityException: ${e.message}")
+            fail(ConnectionStatus.connectPermissionMissing(), "connectGatt SecurityException: ${e.message}")
             return
         }
         if (gatt == null) {
             closeNow("connectGatt returned null")
-            fail("Verbindungsaufbau nicht möglich", "connectGatt returned null")
+            fail(ConnectionStatus.connectImpossible(), "connectGatt returned null")
         }
     }
 
@@ -243,7 +244,7 @@ class Wt901BleClient(
         val d = device
         if (d == null) {
             state = State.IDLE
-            fail("Verbindungsaufbau nicht möglich", "retry without device from scan")
+            fail(ConnectionStatus.connectImpossible(), "retry without device from scan")
             return
         }
         log("retry connecting ${since()}")
@@ -254,7 +255,7 @@ class Wt901BleClient(
         if (state != State.CONNECTING) return
         closeNow("setup timeout")
         fail(
-            "Verbindungsaufbau: Zeitüberschreitung nach ${SETUP_TIMEOUT_MS / 1000} s",
+            ConnectionStatus.setupTimeout(SETUP_TIMEOUT_MS / 1000),
             "setup timeout after $SETUP_TIMEOUT_MS ms",
         )
     }
@@ -300,12 +301,12 @@ class Wt901BleClient(
             if (state != State.CONNECTING) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 closeNow("connected with error status")
-                fail("Verbindungsaufbau fehlgeschlagen (${statusDe(status)})", "connected with status=$status", status)
+                fail(ConnectionStatus.setupFailed(statusDe(status)), "connected with status=$status", status)
                 return
             }
             if (!g.discoverServices()) {
                 closeNow("discoverServices failed")
-                fail("Dienste des Sensors nicht abrufbar", "discoverServices returned false")
+                fail(ConnectionStatus.servicesUnavailable(null), "discoverServices returned false")
             }
             return
         }
@@ -313,7 +314,7 @@ class Wt901BleClient(
         when (state) {
             State.CONNECTING -> {
                 closeNow("disconnected during setup")
-                fail("Verbindungsaufbau fehlgeschlagen (${statusDe(status)})", "disconnected during setup, status=$status", status)
+                fail(ConnectionStatus.setupFailed(statusDe(status)), "disconnected during setup, status=$status", status)
             }
             State.CONNECTED -> {
                 closeNow("connection lost")
@@ -328,7 +329,7 @@ class Wt901BleClient(
         if (g !== gatt || state != State.CONNECTING) return
         if (status != BluetoothGatt.GATT_SUCCESS) {
             closeNow("service discovery failed")
-            fail("Dienste des Sensors nicht abrufbar (Status $status)", "service discovery status=$status", status)
+            fail(ConnectionStatus.servicesUnavailable(status), "service discovery status=$status", status)
             return
         }
         val list = g.services.joinToString("; ") { s ->
@@ -340,24 +341,24 @@ class Wt901BleClient(
         val service = g.getService(SERVICE_UUID)
         if (service == null) {
             closeNow("service missing")
-            fail("Sensor-Dienst FFE5 fehlt", "service $SERVICE_UUID not found")
+            fail(ConnectionStatus.serviceMissing(), "service $SERVICE_UUID not found")
             return
         }
         val c = service.getCharacteristic(NOTIFY_CHARACTERISTIC_UUID)
         if (c == null) {
             closeNow("characteristic missing")
-            fail("Sensor-Kennwert FFE4 fehlt", "characteristic $NOTIFY_CHARACTERISTIC_UUID not found in $SERVICE_UUID")
+            fail(ConnectionStatus.characteristicMissing(), "characteristic $NOTIFY_CHARACTERISTIC_UUID not found in $SERVICE_UUID")
             return
         }
         if (!g.setCharacteristicNotification(c, true)) {
             closeNow("setCharacteristicNotification failed")
-            fail("Benachrichtigungen nicht einschaltbar", "setCharacteristicNotification returned false")
+            fail(ConnectionStatus.notificationsFailed(null), "setCharacteristicNotification returned false")
             return
         }
         characteristic = c
         if (!writeCccd(g, c, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
             closeNow("cccd write not started")
-            fail("Benachrichtigungen nicht einschaltbar", "cccd enable write could not be started")
+            fail(ConnectionStatus.notificationsFailed(null), "cccd enable write could not be started")
         }
     }
 
@@ -368,7 +369,7 @@ class Wt901BleClient(
                 log("cccd enable status=$status ${since()}")
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     closeNow("cccd enable failed")
-                    fail("Benachrichtigungen nicht einschaltbar (Status $status)", "cccd enable status=$status", status)
+                    fail(ConnectionStatus.notificationsFailed(status), "cccd enable status=$status", status)
                     return
                 }
                 handler.removeCallbacks(setupTimeout)
@@ -433,7 +434,7 @@ class Wt901BleClient(
      * Setup failed (the GATT is already closed). [status] is the GATT status where there is one, else null.
      * Status 133 in the first attempt leads to one retry after a pause instead of an error (Story 48).
      */
-    private fun fail(reasonDe: String, logReason: String, status: Int? = null) {
+    private fun fail(failure: ConnectionStatus, logReason: String, status: Int? = null) {
         log("setup failed: $logReason ${since()}")
         when (val decision = retry.onSetupFailed(status)) {
             ConnectRetry.Decision.Retry -> {
@@ -445,9 +446,9 @@ class Wt901BleClient(
             is ConnectRetry.Decision.Fail -> {
                 if (decision.afterRetry) {
                     log("retry result=failed status=${status ?: "na"}")
-                    listener.onSetupFailed(reasonDe + ConnectRetry.AFTER_RETRY_SUFFIX_DE, logReason)
+                    listener.onSetupFailed(failure.afterRetry(), logReason)
                 } else {
-                    listener.onSetupFailed(reasonDe, logReason)
+                    listener.onSetupFailed(failure, logReason)
                 }
             }
         }

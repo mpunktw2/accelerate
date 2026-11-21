@@ -1,4 +1,65 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Accelerate</string>
+
+    <!-- Header -->
+    <!-- Tooltip of the logo: version number, variant (Dev/Rel) -->
+    <string name="about_app">WiMa Accelerate, Version %1$s, %2$s</string>
+    <string name="profile_closed">▾</string>
+    <string name="profile_open">▴</string>
+    <string name="menu_active_mark">✓</string>
+
+    <!-- Views ("Profile") -->
+    <string name="view_default">Default</string>
+    <string name="view_barbell">Hanteltraining</string>
+    <string name="view_raw">Rohwerte</string>
+
+    <!-- Buttons -->
+    <string name="button_start">Start</string>
+    <string name="button_stop">Stopp</string>
+    <string name="button_start_pending">Start … (verbinde)</string>
+    <string name="button_connect">Verbinden</string>
+    <string name="button_disconnect">Trennen</string>
+    <string name="button_calibrate">Kalibrieren</string>
+    <string name="button_cancel">Abbrechen</string>
+
+    <!-- Curve selection (Story 58, R11) -->
+    <string name="curves_heading_acceleration">Beschleunigung</string>
+    <string name="curve_x">X</string>
+    <string name="curve_y">Y</string>
+    <string name="curve_z">Z</string>
+    <string name="curve_xy">XY</string>
+    <string name="curve_xyz">XYZ</string>
+
+    <!-- Chart axis titles -->
+    <string name="axis_acceleration">a [g]</string>
+    <string name="axis_time">t [s]</string>
+
+    <!-- View "Rohwerte" -->
+    <string name="raw_heading_sensor">Rohwerte vom Sensor</string>
+    <string name="raw_heading_calculated">Berechnet (aus den Rohwerten)</string>
+    <string name="raw_heading_statistics">Statistik seit dem Verbinden</string>
+    <string name="raw_ax">ax</string>
+    <string name="raw_ay">ay</string>
+    <string name="raw_az">az</string>
+    <string name="raw_wx">wx</string>
+    <string name="raw_wy">wy</string>
+    <string name="raw_wz">wz</string>
+    <string name="raw_roll">Roll</string>
+    <string name="raw_pitch">Pitch</string>
+    <string name="raw_yaw">Yaw</string>
+    <string name="raw_vertical">a vertikal</string>
+    <string name="raw_horizontal">a horizontal</string>
+    <string name="raw_ares">aRes</string>
+    <string name="raw_no_value_since">Noch kein Messwert seit %1$s s</string>
+    <string name="raw_last_value_ago">Letzter Messwert vor %1$s s</string>
+    <string name="raw_disconnects">Verbindungsabbrüche seit App-Start</string>
+    <string name="raw_duration">Dauer</string>
+    <string name="raw_samples">Messwerte</string>
+    <string name="raw_rate_last_second">Rate letzte Sekunde</string>
+    <string name="raw_rate_total">Rate gesamt</string>
+    <string name="raw_interval">Abstand min / Mittel / max</string>
+    <string name="raw_gaps">Lücken (&gt; 3 × Mittel)</string>
+    <string name="raw_rejected">Verworfene Blöcke</string>
+    <string name="no_value">–</string>
 </resources>

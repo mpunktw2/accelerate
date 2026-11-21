@@ -20,6 +20,7 @@ import at.wima.accelerate.chart.TimeViewport
 import at.wima.accelerate.chart.YAxis
 import at.wima.accelerate.chart.YRange
 import at.wima.accelerate.measurement.Curve
+import at.wima.accelerate.measurement.CurveVisibility
 import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.View
 import at.wima.accelerate.measurement.curves
@@ -43,17 +44,17 @@ enum class Phase { IDLE, CONNECTING, CONNECTED }
 /** Everything the screen shows. Values of the last connection stay visible after it ended. */
 data class UiState(
     val phase: Phase = Phase.IDLE,
-    val statusText: String = "Getrennt",
+    /** Connection status: kind, title and detail (Story 58). */
+    val status: ConnectionStatus = ConnectionStatus.disconnected(),
     val stats: StatsSnapshot? = null,
     val disconnects: Int = 0,
     /** "Kalibrierung: keine" or "Kalibriert am … um … (Schwerkraft … g)". */
     val calibrationStatus: String = "Kalibrierung: keine",
-    val calibrated: Boolean = false,
     val calibrationRunning: Boolean = false,
     /** Instruction of the running calibration step (with countdown). */
     val calibrationStep: String? = null,
     /** One message line above the chart (measurement and calibration results); newest replaces older. */
-    val message: String? = null,
+    val message: UiMessage? = null,
     val measuring: Boolean = false,
     /** "Start" was tapped without connection: the measurement starts as soon as connected. */
     val startPending: Boolean = false,
@@ -136,13 +137,13 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
                 Phase.IDLE -> Unit
                 Phase.CONNECTING -> {
                     client.closeNow("bluetooth off")
-                    setStatus(Phase.IDLE, "Fehler (Bluetooth wurde ausgeschaltet)")
+                    setStatus(Phase.IDLE, ConnectionStatus.bluetoothSwitchedOff())
                     cancelStartPending("Bluetooth wurde ausgeschaltet")
                 }
                 Phase.CONNECTED -> {
                     client.closeNow("bluetooth off")
                     disconnects++
-                    endConnection("bt_off", null, "Verbindung verloren (Bluetooth ausgeschaltet)")
+                    endConnection("bt_off", null, ConnectionStatus.lostBluetoothOff())
                 }
             }
         }
@@ -173,7 +174,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         Log.i(LOG_TAG, "CONN $connectionId connect ${if (auto) "auto" else "tapped"}")
         lastRawReading = null
         ui = ui.copy(lastReading = null, stats = null)
-        setStatus(Phase.CONNECTING, "Verbinde … (suche Sensor)")
+        setStatus(Phase.CONNECTING, ConnectionStatus.scanning())
         client.connect(connectionId, tapNanos)
     }
 
@@ -181,7 +182,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         manualDisconnect = true
         val ok = connectionStore.saveManualDisconnect(true)
         Log.i(LOG_TAG, "CONN manual disconnect stored ok=$ok")
-        stopConnection("user", MANUAL_DISCONNECT_TEXT)
+        stopConnection("user", ConnectionStatus.manualDisconnect())
     }
 
     /** "Verbinden" or "Start" tapped: automatic connect is allowed again. [by] = connect|start. */
@@ -194,36 +195,36 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
 
     /** Automatic connect skipped because of a manual disconnect; shows the hint. */
     fun showManualDisconnect() {
-        setStatus(Phase.IDLE, MANUAL_DISCONNECT_TEXT)
+        setStatus(Phase.IDLE, ConnectionStatus.manualDisconnect())
     }
 
     fun onAppBackground() {
         if (ui.phase == Phase.IDLE) return
         Log.i(LOG_TAG, "app went to background, ending connection")
-        stopConnection("background", "Getrennt (App im Hintergrund)")
+        stopConnection("background", ConnectionStatus.background())
     }
 
     /** A precondition for connecting is missing (permission, Bluetooth, location); shown as error. */
-    fun showError(reasonDe: String) {
-        setStatus(Phase.IDLE, "Fehler ($reasonDe)")
-        cancelStartPending(reasonDe)
+    fun showError(status: ConnectionStatus) {
+        setStatus(Phase.IDLE, status)
+        cancelStartPending(status.fullText)
     }
 
-    fun showInfo(text: String) {
-        setStatus(Phase.IDLE, text)
+    fun showInfo(status: ConnectionStatus) {
+        setStatus(Phase.IDLE, status)
     }
 
-    private fun stopConnection(end: String, statusText: String) {
+    private fun stopConnection(end: String, status: ConnectionStatus) {
         when (ui.phase) {
             Phase.IDLE -> return
             Phase.CONNECTING -> {
                 client.disconnect(end)
-                setStatus(Phase.IDLE, statusText)
+                setStatus(Phase.IDLE, status)
                 cancelStartPending(if (end == "background") "App im Hintergrund" else "getrennt")
             }
             Phase.CONNECTED -> {
                 client.disconnect(end)
-                endConnection(end, null, statusText)
+                endConnection(end, null, status)
             }
         }
     }
@@ -231,12 +232,12 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     // ------------------------------------------------------------------ client callbacks
 
     override fun onSetupStep(step: Wt901BleClient.SetupStep) {
-        val text = when (step) {
-            Wt901BleClient.SetupStep.SCANNING -> "Verbinde … (suche Sensor)"
-            Wt901BleClient.SetupStep.CONNECTING -> "Verbinde … (baue Verbindung auf)"
-            Wt901BleClient.SetupStep.RETRYING -> "Verbinde … (zweiter Versuch)"
+        val status = when (step) {
+            Wt901BleClient.SetupStep.SCANNING -> ConnectionStatus.scanning()
+            Wt901BleClient.SetupStep.CONNECTING -> ConnectionStatus.connecting()
+            Wt901BleClient.SetupStep.RETRYING -> ConnectionStatus.retrying()
         }
-        setStatus(Phase.CONNECTING, text)
+        setStatus(Phase.CONNECTING, status)
     }
 
     override fun onConnected() {
@@ -248,7 +249,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val snapshot = stats!!.snapshot(now)
         ui = ui.copy(
             phase = Phase.CONNECTED,
-            statusText = "Verbunden",
+            status = ConnectionStatus.connected(),
             lastReading = null,
             stats = snapshot,
         )
@@ -295,20 +296,20 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         }
     }
 
-    override fun onSetupFailed(reasonDe: String, logReason: String) {
-        setStatus(Phase.IDLE, "Fehler ($reasonDe)")
-        cancelStartPending(reasonDe)
+    override fun onSetupFailed(status: ConnectionStatus, logReason: String) {
+        setStatus(Phase.IDLE, status)
+        cancelStartPending(status.fullText)
     }
 
     override fun onConnectionLost(status: Int) {
         disconnects++
         // Status 0 on a lost connection: Android reports "success" although the sensor vanished
-        val text = if (status == 0) {
-            "Verbindung verloren (Sensor nicht mehr erreichbar – außer Reichweite oder abgeschirmt, Status 0)"
+        val lost = if (status == 0) {
+            ConnectionStatus.lostUnreachable()
         } else {
-            "Verbindung verloren (${Wt901BleClient.statusDe(status)})"
+            ConnectionStatus.lostStatus(Wt901BleClient.statusDe(status))
         }
-        endConnection("lost", status, text)
+        endConnection("lost", status, lost)
     }
 
     // ------------------------------------------------------------------ calibration
@@ -336,27 +337,6 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         abortCalibration("user")
     }
 
-    fun clearCalibration() {
-        if (procedure != null || calibration == null || ui.measuring) {
-            Log.i(
-                LOG_TAG,
-                "CALIB clear ignored, running=${procedure != null} calibrated=${calibration != null} " +
-                    "measuring=${ui.measuring}",
-            )
-            return
-        }
-        val removed = store.clear()
-        calibration = null
-        Log.i(LOG_TAG, "CALIB cleared stored_removed=$removed")
-        val message = if (removed) {
-            "Kalibrierung gelöscht – Rohwerte"
-        } else {
-            "Kalibrierung gelöscht, aber der gespeicherte Eintrag ließ sich nicht entfernen (kommt nach Neustart wieder)"
-        }
-        ui = ui.copy(message = message)
-        refreshCalibrationUi()
-    }
-
     /** Ends a running calibration without result; the previous calibration stays. */
     private fun abortCalibration(reason: String) {
         if (procedure == null) return
@@ -370,8 +350,9 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         ui = ui.copy(
             calibrationRunning = false,
             calibrationStep = null,
-            message = "Kalibrierung abgebrochen$why${keptSuffix()}",
+            message = UiMessage.info("Kalibrierung abgebrochen$why${keptSuffix()}"),
         )
+        logMessage(ui.message)
     }
 
     private fun handleStep(p: CalibrationProcedure, step: CalibrationProcedure.Step) {
@@ -397,26 +378,31 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val message = when (outcome) {
             is CalibrationProcedure.Outcome.Rejected -> {
                 Log.i(LOG_TAG, "CALIB result reject reason=${outcome.rejection.key}")
-                "Kalibrierung nicht übernommen: ${outcome.rejection.textDe}${keptSuffix()}"
+                UiMessage.error("Kalibrierung nicht übernommen: ${outcome.rejection.textDe}${keptSuffix()}")
             }
             is CalibrationProcedure.Outcome.Success -> {
                 val c = outcome.calibration(System.currentTimeMillis())
                 val invalid = c.validate()
                 if (invalid != null) {
                     Log.i(LOG_TAG, "CALIB result reject reason=internal_${invalid.key} ${c.format()}")
-                    "Kalibrierung nicht übernommen: interner Fehler (${invalid.textDe})${keptSuffix()}"
+                    UiMessage.error("Kalibrierung nicht übernommen: interner Fehler (${invalid.textDe})${keptSuffix()}")
                 } else {
                     calibration = c
                     storedInvalidTextDe = null
                     Log.i(LOG_TAG, "CALIB result ok ${c.format()}")
                     val saved = store.save(c)
                     Log.i(LOG_TAG, "CALIB saved ok=$saved")
-                    String.format(DE, "Kalibriert – Schwerkraft %.2f g, Bewegungsrichtung erkannt", c.gravityG) +
-                        if (saved) "" else " (Speichern fehlgeschlagen – gilt nur bis zum Schließen der App)"
+                    val text = String.format(DE, "Kalibriert – Schwerkraft %.2f g, Bewegungsrichtung erkannt", c.gravityG)
+                    if (saved) {
+                        UiMessage.info(text)
+                    } else {
+                        UiMessage.error("$text (Speichern fehlgeschlagen – gilt nur bis zum Schließen der App)")
+                    }
                 }
             }
         }
         ui = ui.copy(calibrationRunning = false, calibrationStep = null, message = message)
+        logMessage(message)
         refreshCalibrationUi()
     }
 
@@ -449,7 +435,9 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         } else {
             "Kalibrierung: keine" + (storedInvalidTextDe?.let { " (gespeicherte Kalibrierung unlesbar: $it)" } ?: "")
         }
-        ui = ui.copy(calibrationStatus = status, calibrated = c != null)
+        // Story 58: shown in one line (cut with "…"); the full text goes to the log
+        if (status != ui.calibrationStatus) Log.i(LOG_TAG, "calibration status: $status")
+        ui = ui.copy(calibrationStatus = status)
     }
 
     // ------------------------------------------------------------------ measurement
@@ -469,7 +457,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         if (!startPending) return
         startPending = false
         Log.i(LOG_TAG, "MEAS start cancelled, not connected: $reasonDe")
-        ui = ui.copy(startPending = false, message = "Messung nicht gestartet: $reasonDe")
+        ui = ui.copy(startPending = false, message = UiMessage.error("Messung nicht gestartet: $reasonDe"))
+        logMessage(ui.message)
     }
 
     fun startMeasurement() {
@@ -524,11 +513,13 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val message = when {
             n == 0 -> {
                 recording = null
-                "Keine Messwerte empfangen" + if (why.isEmpty()) "" else " – Messung beendet$why"
+                UiMessage.error("Keine Messwerte empfangen" + if (why.isEmpty()) "" else " – Messung beendet$why")
             }
-            duration == null -> "Nur ein Messwert empfangen – keine Kurve" +
-                if (why.isEmpty()) "" else " – Messung beendet$why"
-            else -> String.format(DE, "Messung beendet%s: %d Messwerte, %.1f s, %.2f Hz", why, n, duration, rate)
+            duration == null -> UiMessage.error(
+                "Nur ein Messwert empfangen – keine Kurve" + if (why.isEmpty()) "" else " – Messung beendet$why",
+            )
+            // Story 58, addendum 1: short form; the reason of an automatic stop stays (in brackets)
+            else -> UiMessage.info(String.format(DE, "%d Werte · %.1f s · %.1f Hz%s", n, duration, rate, why))
         }
         yAxis.recompute(recording, shownCurves(ui.visible))
         logDefaultY()
@@ -539,6 +530,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             yRange = yAxis.range,
             chartVersion = ui.chartVersion + 1,
         )
+        logMessage(message)
     }
 
     /** Default: calibrated ax/ay/az/aRes as before; barbell: vertical and horizontal from the sensor angles. */
@@ -569,7 +561,16 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     }
 
     fun toggleCurve(curve: Curve) {
-        val visible = if (curve in ui.visible) ui.visible - curve else ui.visible + curve
+        val visible = when (val t = CurveVisibility.toggle(ui.visible, curve)) {
+            is CurveVisibility.Toggle.Changed -> t.visible
+            CurveVisibility.Toggle.LastVisible -> {
+                // Story 58, addendum 2: at least one curve of the view stays visible
+                Log.i(LOG_TAG, "DISPLAY toggle ignored curve=${curve.key} reason=last_visible_of_view")
+                ui = ui.copy(message = UiMessage.error(LAST_CURVE_TEXT))
+                logMessage(ui.message)
+                return
+            }
+        }
         val saved = displayStore.save(visible)
         Log.i(LOG_TAG, "DISPLAY save visible=${visible.joinToString(",") { it.key }} ok=$saved")
         yAxis.recompute(recording, shownCurves(visible))
@@ -607,6 +608,13 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             " (first start: ${loaded.notStored.joinToString(",") { it.key }})"
         }
         Log.i(LOG_TAG, "DISPLAY load visible=${loaded.visible.joinToString(",") { it.key }}$notStored")
+        if (loaded.repairedViews.isNotEmpty()) {
+            // Story 58, addendum 3: save the corrected selection at once, so this happens (and is logged) only once
+            val saved = displayStore.save(loaded.visible)
+            for (view in loaded.repairedViews) {
+                Log.i(LOG_TAG, "DISPLAY load view=${view.key} had no visible curve stored -> first-start curves, saved ok=$saved")
+            }
+        }
         ui = ui.copy(visible = loaded.visible)
     }
 
@@ -637,11 +645,16 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         )
         ui = ui.copy(
             view = view,
-            message = if (saved) null else "Ansicht gewählt, aber Speichern fehlgeschlagen – gilt nur bis zum Schließen der App",
+            message = if (saved) {
+                null
+            } else {
+                UiMessage.error("Ansicht gewählt, aber Speichern fehlgeschlagen – gilt nur bis zum Schließen der App")
+            },
             viewport = TimeViewport.live(null),
             yRange = yAxis.range,
             chartVersion = ui.chartVersion + 1,
         )
+        logMessage(ui.message)
     }
 
     private fun loadView() {
@@ -670,7 +683,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     // ------------------------------------------------------------------ helpers
 
     /** Writes the summary line and freezes the last values on screen. */
-    private fun endConnection(end: String, status: Int?, statusText: String) {
+    private fun endConnection(end: String, status: Int?, connectionStatus: ConnectionStatus) {
         handler.removeCallbacks(tick)
         abortCalibration(if (end == "background") "background" else "connection")
         stopMeasurement(
@@ -691,13 +704,18 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             ui = ui.copy(stats = snapshot, lastReading = lastRawReading)
         }
         stats = null
-        setStatus(Phase.IDLE, statusText)
+        setStatus(Phase.IDLE, connectionStatus)
     }
 
-    private fun setStatus(phase: Phase, text: String) {
-        if (phase == ui.phase && text == ui.statusText && disconnects == ui.disconnects) return
-        Log.i(LOG_TAG, "status: $text")
-        ui = ui.copy(phase = phase, statusText = text, disconnects = disconnects)
+    private fun setStatus(phase: Phase, status: ConnectionStatus) {
+        if (phase == ui.phase && status == ui.status && disconnects == ui.disconnects) return
+        Log.i(LOG_TAG, "status: ${status.logText}")
+        ui = ui.copy(phase = phase, status = status, disconnects = disconnects)
+    }
+
+    /** Story 58: the message line shows one line (cut with "…"); the full text goes to the log. */
+    private fun logMessage(message: UiMessage?) {
+        if (message != null) Log.i(LOG_TAG, "message: ${message.logText}")
     }
 
     override fun onCleared() {
@@ -723,6 +741,6 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         const val DISPLAY_INTERVAL_MS = 100L
         const val STATS_LOG_INTERVAL_NANOS = 10_000_000_000L
         const val MAX_REJECTED_LOGGED = 20
-        const val MANUAL_DISCONNECT_TEXT = "Getrennt (von Hand) – „Verbinden“ tippen"
+        const val LAST_CURVE_TEXT = "Mindestens eine Kurve muss sichtbar sein"
     }
 }

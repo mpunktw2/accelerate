@@ -18,13 +18,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.lifecycle.ViewModelProvider
+import at.wima.accelerate.ui.theme.AccelerateTheme
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var viewModel: SensorViewModel
 
-    /** "49 (Rel)" or "49 (Dev)", shown on screen and in the start log. */
+    /** "51 (Rel)" or "51 (Dev)" for the start log. */
     private val appVersion = versionLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILD_TYPE)
+
+    /** "Rel" or "Dev", shown in the header pill and the logo tooltip (Story 58). */
+    private val variant = versionVariant(BuildConfig.BUILD_TYPE)
 
     /** What started the connection checks; decides how far the checks go (system dialogs only on a tap). */
     private enum class Trigger { CONNECT, START, AUTO }
@@ -56,11 +60,11 @@ class MainActivity : ComponentActivity() {
             pendingTrigger = null
             Log.i(LOG_TAG, "bluetooth enable dialog result: enabled=$enabled trigger=$trigger")
             if (!enabled) {
-                viewModel.showError("Bluetooth ist aus – Einschalten abgelehnt")
+                viewModel.showError(ConnectionStatus.bluetoothEnableDenied())
             } else if (trigger == Trigger.START || trigger == Trigger.CONNECT) {
                 connectWithChecks(trigger)
             } else {
-                viewModel.showInfo("Getrennt (Bluetooth eingeschaltet – bitte „Verbinden“ tippen)")
+                viewModel.showInfo(ConnectionStatus.bluetoothEnabled())
             }
         }
 
@@ -93,7 +97,6 @@ class MainActivity : ComponentActivity() {
             onDisconnect = viewModel::disconnectByUser,
             onCalibrate = viewModel::startCalibration,
             onCancelCalibration = viewModel::cancelCalibration,
-            onClearCalibration = viewModel::clearCalibration,
             onToggleCurve = viewModel::toggleCurve,
             onZoom = viewModel::zoom,
             onPan = viewModel::pan,
@@ -101,12 +104,13 @@ class MainActivity : ComponentActivity() {
             onSelectView = viewModel::selectView,
         )
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+            AccelerateTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     SensorScreen(
                         ui = viewModel.ui,
                         recording = viewModel.recording,
-                        versionName = appVersion,
+                        versionName = BuildConfig.VERSION_NAME,
+                        variant = variant,
                         actions = actions,
                     )
                 }
@@ -181,21 +185,21 @@ class MainActivity : ComponentActivity() {
         val adapter = getSystemService(BluetoothManager::class.java)?.adapter
         if (adapter == null) {
             Log.i(LOG_TAG, "connect: no bluetooth adapter (trigger=$trigger)")
-            viewModel.showError("Kein Bluetooth auf diesem Gerät")
+            viewModel.showError(ConnectionStatus.noBluetooth())
             return
         }
         if (!adapter.isEnabled) {
             if (auto) {
                 Log.i(LOG_TAG, "CONN auto skipped: bluetooth off")
-                viewModel.showInfo("Bluetooth ist aus – „Verbinden“ tippen")
+                viewModel.showInfo(ConnectionStatus.bluetoothOffAuto())
                 return
             }
             Log.i(LOG_TAG, "connect: bluetooth is off, offering the system dialog (trigger=$trigger)")
             // Not showError for START: that would cancel the pending start before the dialog is answered
             if (trigger == Trigger.START) {
-                viewModel.showInfo("Bluetooth ist aus")
+                viewModel.showInfo(ConnectionStatus.bluetoothOffInfo())
             } else {
-                viewModel.showError("Bluetooth ist aus")
+                viewModel.showError(ConnectionStatus.bluetoothOffError())
             }
             try {
                 pendingTrigger = trigger
@@ -203,7 +207,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: SecurityException) {
                 pendingTrigger = null
                 Log.i(LOG_TAG, "bluetooth enable dialog not allowed: ${e.message}")
-                viewModel.showError("Bluetooth ist aus – bitte in den Einstellungen einschalten")
+                viewModel.showError(ConnectionStatus.bluetoothOffUseSettings())
             }
             return
         }
@@ -211,7 +215,7 @@ class MainActivity : ComponentActivity() {
             val location = getSystemService(LocationManager::class.java)
             if (location != null && !location.isLocationEnabled) {
                 Log.i(LOG_TAG, (if (auto) "CONN auto skipped: " else "connect: ") + "location is off (Android 11)")
-                viewModel.showError("Standort ist aus – unter Android 11 für die Bluetooth-Suche nötig")
+                viewModel.showError(ConnectionStatus.locationOff())
                 return
             }
         }
@@ -233,13 +237,8 @@ class MainActivity : ComponentActivity() {
         // After a denial the system shows no dialog any more if the rationale flag is false
         val blocked = missing.any { !shouldShowRequestPermissionRationale(it) }
         val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "„Geräte in der Nähe“" else "„Standort“"
-        val text = if (blocked) {
-            "Berechtigung $name fehlt – bitte in den App-Einstellungen erlauben"
-        } else {
-            "Berechtigung $name fehlt – bei „Verbinden“ bitte zulassen"
-        }
         Log.i(LOG_TAG, "permissions still missing: ${missing.joinToString { it.substringAfterLast('.') }}, blocked=$blocked")
-        viewModel.showError(text)
+        viewModel.showError(ConnectionStatus.permissionMissing(name, blocked))
     }
 
     companion object {

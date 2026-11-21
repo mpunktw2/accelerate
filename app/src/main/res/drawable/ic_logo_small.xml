@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Small logo for the header (below about 32 dp): without the cross bar, stroke 6. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="26dp"
+    android:height="26dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <path
+        android:pathData="M15,0 H49 A15,15 0 0,1 64,15 V49 A15,15 0 0,1 49,64 H15 A15,15 0 0,1 0,49 V15 A15,15 0 0,1 15,0 Z"
+        android:fillColor="#C2410C" />
+    <path
+        android:pathData="M9,45 H21 L32,15 L43,45 H55"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M26.5,15 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0 Z"
+        android:fillColor="#1F2933" />
+</vector>

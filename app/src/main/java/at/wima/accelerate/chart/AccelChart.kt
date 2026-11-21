@@ -1,6 +1,7 @@
 package at.wima.accelerate.chart
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.runtime.Composable
@@ -8,7 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -20,24 +20,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.Recording
+import at.wima.accelerate.ui.theme.ChartGrid
+import at.wima.accelerate.ui.theme.ChartLabel
+import at.wima.accelerate.ui.theme.ChartZeroLine
+import at.wima.accelerate.ui.theme.SurfaceWhite
+import at.wima.accelerate.ui.theme.color
 import java.util.Locale
 
-/** Curve colours as in the desktop: ax red, ay green, az blue, aRes black; barbell: vertical blue, horizontal red. */
-fun Curve.color(): Color = when (this) {
-    Curve.AX -> Color(0xFFFF0000)
-    Curve.AY -> Color(0xFF008000)
-    Curve.AZ -> Color(0xFF0000FF)
-    Curve.ARES -> Color(0xFF000000)
-    Curve.AV -> Color(0xFF0000FF)
-    Curve.AH -> Color(0xFFFF0000)
-}
-
-private val GRID = Color(0xFFDDDDDD)
-private val ZERO_LINE = Color(0xFF999999)
-private val LABEL = Color(0xFF444444)
-
 /**
- * Line chart of a [Recording]: x = t [s] (index / rate), y = a [g]. Lines only, unsmoothed.
+ * Line chart of a [Recording]: x = t [s] (index / rate), y = a [g]. Lines only, unsmoothed. White background
+ * (Story 58); axis titles [yTitle] and [xTitle] come from strings.xml.
  * Gestures (only when [gesturesEnabled]): pinch = zoom in time, one finger = pan in time, double tap = all.
  * [version] changes whenever the recording or the view changes, so the chart is redrawn.
  */
@@ -48,6 +40,8 @@ fun AccelChart(
     visible: Set<Curve>,
     viewport: TimeViewport,
     yRange: YRange,
+    yTitle: String,
+    xTitle: String,
     gesturesEnabled: Boolean,
     onZoom: (factor: Double, focusS: Double) -> Unit,
     onPan: (deltaS: Double) -> Unit,
@@ -56,7 +50,7 @@ fun AccelChart(
 ) {
     val textMeasurer = rememberTextMeasurer()
     val currentViewport by rememberUpdatedState(viewport)
-    val labelStyle = TextStyle(fontSize = 11.sp, color = LABEL)
+    val labelStyle = TextStyle(fontSize = 12.sp, color = ChartLabel)
 
     val gestureModifier = if (gesturesEnabled) {
         Modifier
@@ -80,7 +74,7 @@ fun AccelChart(
         Modifier
     }
 
-    Canvas(modifier = modifier.then(gestureModifier)) {
+    Canvas(modifier = modifier.background(SurfaceWhite).then(gestureModifier)) {
         @Suppress("UNUSED_VARIABLE")
         val redraw = version
         val left = LEFT_PAD_DP.dp.toPx()
@@ -100,7 +94,7 @@ fun AccelChart(
         val yDecimals = NiceTicks.decimals(yStep)
         for (v in NiceTicks.ticks(yRange.min, yRange.max, Y_TICKS)) {
             val y = yOf(v)
-            drawLine(if (v == 0.0) ZERO_LINE else GRID, Offset(left, y), Offset(right, y), strokeWidth = 1f)
+            drawLine(if (v == 0.0) ChartZeroLine else ChartGrid, Offset(left, y), Offset(right, y), strokeWidth = 1f)
             val text = String.format(Locale.GERMANY, "%.${yDecimals}f", v)
             val layout = textMeasurer.measure(text, labelStyle)
             drawText(layout, topLeft = Offset(left - layout.size.width - 4f, y - layout.size.height / 2f))
@@ -111,16 +105,16 @@ fun AccelChart(
         val xDecimals = NiceTicks.decimals(xStep)
         for (t in NiceTicks.ticks(vp.start, vp.end, xCount)) {
             val x = xOf(t)
-            drawLine(GRID, Offset(x, top), Offset(x, bottom), strokeWidth = 1f)
+            drawLine(ChartGrid, Offset(x, top), Offset(x, bottom), strokeWidth = 1f)
             val text = String.format(Locale.GERMANY, "%.${xDecimals}f", t)
             val layout = textMeasurer.measure(text, labelStyle)
             drawText(layout, topLeft = Offset(x - layout.size.width / 2f, bottom + 2f))
         }
-        drawLine(LABEL, Offset(left, top), Offset(left, bottom), strokeWidth = 1f)
-        drawLine(LABEL, Offset(left, bottom), Offset(right, bottom), strokeWidth = 1f)
-        val yTitle = textMeasurer.measure("a [g]", labelStyle)
+        drawLine(ChartLabel, Offset(left, top), Offset(left, bottom), strokeWidth = 1f)
+        drawLine(ChartLabel, Offset(left, bottom), Offset(right, bottom), strokeWidth = 1f)
+        val yTitle = textMeasurer.measure(yTitle, labelStyle)
         drawText(yTitle, topLeft = Offset(left + 4f, top))
-        val xTitle = textMeasurer.measure("t [s]", labelStyle)
+        val xTitle = textMeasurer.measure(xTitle, labelStyle)
         drawText(xTitle, topLeft = Offset(right - xTitle.size.width - 4f, bottom - xTitle.size.height - 2f))
 
         // curves

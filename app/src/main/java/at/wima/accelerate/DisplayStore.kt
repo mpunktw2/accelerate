@@ -2,23 +2,21 @@ package at.wima.accelerate
 
 import android.content.Context
 import at.wima.accelerate.measurement.Curve
+import at.wima.accelerate.measurement.CurveVisibility
+import at.wima.accelerate.measurement.View
 
 /** Remembers which curves are shown (SharedPreferences "display", one Boolean per curve). */
 class DisplayStore(context: Context) {
 
-    /** Visible curves; [notStored] are the curves without stored value, they got their first-start value. */
-    class Loaded(val visible: Set<Curve>, val notStored: List<Curve>)
+    /**
+     * Visible curves; [notStored] are the curves without stored value, they got their first-start value;
+     * [repairedViews] had no visible curve stored and got their first-start curves (Story 58, addendum 2).
+     */
+    class Loaded(val visible: Set<Curve>, val notStored: List<Curve>, val repairedViews: List<View>)
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** Stored value per curve; a curve without stored value (first start, new curve) gets its [FIRST_START] value. */
-    fun load(): Loaded {
-        val notStored = Curve.entries.filter { !prefs.contains(key(it)) }
-        val visible = Curve.entries.filter {
-            if (it in notStored) it in FIRST_START else prefs.getBoolean(key(it), false)
-        }.toSet()
-        return Loaded(visible, notStored)
-    }
+    fun load(): Loaded = resolve { c -> if (prefs.contains(key(c))) prefs.getBoolean(key(c), false) else null }
 
     /** Returns false when the system could not write the values. */
     fun save(visible: Set<Curve>): Boolean {
@@ -32,5 +30,16 @@ class DisplayStore(context: Context) {
     companion object {
         const val PREFS_NAME = "display"
         val FIRST_START = setOf(Curve.ARES, Curve.AV, Curve.AH)
+
+        /**
+         * Visible curves from the stored values ([stored] null = no value): a curve without stored value gets its
+         * [FIRST_START] value; a view without any visible curve gets its [FIRST_START] curves. Pure function.
+         */
+        fun resolve(stored: (Curve) -> Boolean?): Loaded {
+            val notStored = Curve.entries.filter { stored(it) == null }
+            val visible = Curve.entries.filter { stored(it) ?: (it in FIRST_START) }.toSet()
+            val repaired = CurveVisibility.repair(visible, FIRST_START)
+            return Loaded(repaired.visible, notStored, repaired.repairedViews)
+        }
     }
 }

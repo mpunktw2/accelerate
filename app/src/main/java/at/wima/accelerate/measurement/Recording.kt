@@ -1,17 +1,22 @@
 package at.wima.accelerate.measurement
 
+import androidx.annotation.StringRes
+import at.wima.accelerate.R
 import at.wima.accelerate.sensor.Sample
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-/** The curves of the chart and the view they belong to. [key] is used in logs and preferences. */
-enum class Curve(val key: String, val label: String, val view: View) {
-    AX("ax", "ax", View.DEFAULT),
-    AY("ay", "ay", View.DEFAULT),
-    AZ("az", "az", View.DEFAULT),
-    ARES("ares", "aRes", View.DEFAULT),
-    AV("av", "a vertikal", View.BARBELL),
-    AH("ah", "a horizontal", View.BARBELL),
+/**
+ * The curves of the chart and the view they belong to. [key] is used in logs and preferences. [buttonLabel] is the
+ * text of the curve toggle (Story 58, R11): one letter = one axis, several letters = magnitude of these axes.
+ */
+enum class Curve(val key: String, @StringRes val buttonLabel: Int, val view: View) {
+    AX("ax", R.string.curve_x, View.DEFAULT),
+    AY("ay", R.string.curve_y, View.DEFAULT),
+    AZ("az", R.string.curve_z, View.DEFAULT),
+    ARES("ares", R.string.curve_xyz, View.DEFAULT),
+    AV("av", R.string.curve_z, View.BARBELL),
+    AH("ah", R.string.curve_xy, View.BARBELL),
 }
 
 /** Curves of this view, in the order of [Curve]. */

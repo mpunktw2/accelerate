@@ -1,10 +1,16 @@
 package at.wima.accelerate.measurement
 
-/** The views of the screen, in the order of the selection. [key] is used in logs and preferences. */
-enum class View(val key: String, val label: String) {
-    DEFAULT("default", "Default"),
-    BARBELL("barbell", "Hanteltraining"),
-    RAW("raw", "Rohwerte"),
+import androidx.annotation.StringRes
+import at.wima.accelerate.R
+
+/**
+ * The views ("Profile") of the screen, in the order of the selection. [key] is used in logs and preferences,
+ * [label] is the name shown on screen (strings.xml).
+ */
+enum class View(val key: String, @StringRes val label: Int) {
+    DEFAULT("default", R.string.view_default),
+    BARBELL("barbell", R.string.view_barbell),
+    RAW("raw", R.string.view_raw),
     ;
 
     companion object {

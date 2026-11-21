@@ -1,5 +1,6 @@
 package at.wima.accelerate.measurement
 
+import at.wima.accelerate.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -20,7 +21,8 @@ class ViewTest {
 
     @Test
     fun orderAndFirstStart() {
-        assertEquals(listOf("Default", "Hanteltraining", "Rohwerte"), View.entries.map { it.label })
+        assertEquals(listOf("default", "barbell", "raw"), View.entries.map { it.key })
+        assertEquals(listOf(R.string.view_default, R.string.view_barbell, R.string.view_raw), View.entries.map { it.label })
         assertEquals(View.DEFAULT, View.FIRST_START)
     }
 }

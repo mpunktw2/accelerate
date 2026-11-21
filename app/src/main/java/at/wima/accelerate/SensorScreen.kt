@@ -1,64 +1,102 @@
 package at.wima.accelerate
 
+import android.util.Log
+import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import at.wima.accelerate.MainActivity.Companion.LOG_TAG
 import at.wima.accelerate.chart.AccelChart
-import at.wima.accelerate.chart.color
 import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.View
+import at.wima.accelerate.measurement.curves
 import at.wima.accelerate.sensor.Attitude
 import at.wima.accelerate.sensor.SensorReading
 import at.wima.accelerate.sensor.StatsSnapshot
+import at.wima.accelerate.ui.CurveToggle
+import at.wima.accelerate.ui.CurvesHeading
+import at.wima.accelerate.ui.CutText
+import at.wima.accelerate.ui.PrimaryButton
+import at.wima.accelerate.ui.ProfileButton
+import at.wima.accelerate.ui.InfoTooltip
+import at.wima.accelerate.ui.SecondaryButton
+import at.wima.accelerate.ui.StatusBlock
+import at.wima.accelerate.ui.theme.Anthracite
+import at.wima.accelerate.ui.theme.Divider
+import at.wima.accelerate.ui.theme.Muted
+import at.wima.accelerate.ui.theme.SurfaceWhite
+import at.wima.accelerate.ui.theme.TextSecondary
+import at.wima.accelerate.ui.theme.color
 import java.util.Locale
 
 private val DE = Locale.GERMANY
 
-/** Lines of the connection status in the right bar (Story 56). */
-private const val STATUS_LINES = 2
+/** Width of the right bar (Story 58: stays 200 dp, D1 not approved). */
+private val SIDE_BAR_WIDTH = 200.dp
+
+/** Gap around the dotted leader and its minimum width in one line ("Rohwerte"). */
+private val LEADER_GAP = 2.dp
+private val MIN_LEADER = 8.dp
+
+/** Dotted leader between label and value; cut to the free width. */
+private val LEADER = ".".repeat(80)
+
+private const val NO_VALUE = "–"
+
+private val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
+private val MonoBold = MonoStyle.copy(fontWeight = FontWeight.Bold)
+
+/** Message line, kind error or hint: same style as the status title. */
+private val MessageErrorStyle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
 
 private fun g(v: Double) = String.format(DE, "%+.2f g", v)
-private fun d1(v: Double?) = if (v == null) "–" else String.format(DE, "%.1f", v)
-private fun d2(v: Double?) = if (v == null) "–" else String.format(DE, "%.2f", v)
+private fun d1(v: Double?) = if (v == null) NO_VALUE else String.format(DE, "%.1f", v)
+private fun d2(v: Double?) = if (v == null) NO_VALUE else String.format(DE, "%.2f", v)
 private fun dps(v: Double) = String.format(DE, "%+.1f °/s", v)
 private fun deg(v: Double) = String.format(DE, "%+.1f °", v)
 
@@ -74,7 +112,6 @@ class ScreenActions(
     val onDisconnect: () -> Unit,
     val onCalibrate: () -> Unit,
     val onCancelCalibration: () -> Unit,
-    val onClearCalibration: () -> Unit,
     val onToggleCurve: (Curve) -> Unit,
     val onZoom: (Double, Double) -> Unit,
     val onPan: (Double) -> Unit,
@@ -84,7 +121,7 @@ class ScreenActions(
 
 /** Landscape layout: chart (large) on the left, narrow bar with status and buttons on the right. */
 @Composable
-fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, actions: ScreenActions) {
+fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, variant: String, actions: ScreenActions) {
     // Keep the screen on while connecting or connected
     val view = LocalView.current
     val keepOn = ui.phase != Phase.IDLE
@@ -101,20 +138,7 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, action
                 .fillMaxHeight(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ViewSelector(ui, actions)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = ui.message ?: "",
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text("Accelerate $versionName", style = MaterialTheme.typography.labelSmall)
-                }
+                Header(ui, versionName, variant, actions)
                 when (ui.view) {
                     View.DEFAULT, View.BARBELL -> AccelChart(
                         recording = recording,
@@ -122,15 +146,17 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, action
                         visible = ui.visible,
                         viewport = ui.viewport,
                         yRange = ui.yRange,
+                        yTitle = stringResource(R.string.axis_acceleration),
+                        xTitle = stringResource(R.string.axis_time),
                         gesturesEnabled = !ui.measuring && recording?.durationS() != null,
                         onZoom = actions.onZoom,
                         onPan = actions.onPan,
                         onReset = actions.onResetView,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(4.dp),
+                            .padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 8.dp),
                     )
-                    View.RAW -> RawValuesView(ui, Modifier.fillMaxSize().padding(8.dp))
+                    View.RAW -> RawValuesView(ui, Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp))
                 }
             }
             val step = ui.calibrationStep
@@ -140,10 +166,13 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, action
                         .align(Alignment.Center)
                         .widthIn(max = 520.dp)
                         .padding(16.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite, contentColor = Anthracite),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(step, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        OutlinedButton(onClick = actions.onCancelCalibration) { Text("Abbrechen") }
+                        SecondaryButton(stringResource(R.string.button_cancel), actions.onCancelCalibration)
                     }
                 }
             }
@@ -152,49 +181,55 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, action
     }
 }
 
-/** Selection of the view at the top; locked (visible, not usable) while measuring, calibrating or starting. */
+/** Header (all views): profile button, message line (one line, "…"), logo (tooltip with name and version). */
 @Composable
-private fun ViewSelector(ui: UiState, actions: ScreenActions) {
-    var expanded by remember { mutableStateOf(false) }
-    val locked = ui.measuring || ui.calibrationRunning || ui.startPending
-    Box {
-        OutlinedButton(
-            onClick = { expanded = true },
-            enabled = !locked,
-            modifier = Modifier.height(32.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-        ) { Text("${ui.view.label} ▾") }
-        DropdownMenu(expanded = expanded && !locked, onDismissRequest = { expanded = false }) {
-            for (v in View.entries) {
-                DropdownMenuItem(
-                    text = { Text(v.label, fontWeight = if (v == ui.view) FontWeight.Bold else FontWeight.Normal) },
-                    onClick = {
-                        expanded = false
-                        actions.onSelectView(v)
-                    },
-                )
-            }
+private fun Header(ui: UiState, versionName: String, variant: String, actions: ScreenActions) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Locked (visible, not usable) while measuring, calibrating or starting
+        val locked = ui.measuring || ui.calibrationRunning || ui.startPending
+        ProfileButton(current = ui.view, enabled = !locked, onSelect = actions.onSelectView)
+        Spacer(modifier = Modifier.width(8.dp))
+        // Story 58, addenda 3 and 4: info grey 13 sp; error or hint like the status title (15 sp, semi-bold, dark)
+        val error = ui.message?.kind == MessageKind.ERROR
+        CutText(
+            text = ui.message?.text ?: "",
+            style = if (error) MessageErrorStyle else MaterialTheme.typography.bodySmall,
+            color = if (error) Anthracite else TextSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        val about = stringResource(R.string.about_app, versionName, variant)
+        InfoTooltip(text = about) {
+            Image(
+                painter = painterResource(R.drawable.ic_logo_small),
+                contentDescription = about,
+                modifier = Modifier.size(26.dp),
+            )
         }
     }
 }
 
-/** View "Rohwerte": last raw values, values calculated from them, statistics. */
+/** View "Rohwerte": last raw values, values calculated from them, statistics. Monospace, dotted leaders, no cards. */
 @Composable
 private fun RawValuesView(ui: UiState, modifier: Modifier) {
     Row(
         modifier = modifier.verticalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         val r = ui.lastReading
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Rohwerte vom Sensor", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.raw_heading_sensor), style = MonoBold, color = Anthracite)
             RawLines(r)
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Berechnet (aus den Rohwerten)", style = MaterialTheme.typography.labelLarge)
+        Column(modifier = Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(R.string.raw_heading_calculated), style = MonoBold, color = Anthracite)
             CalculatedLines(r)
         }
-        Column(modifier = Modifier.weight(1f)) {
+        // The statistics have the longest labels and values
+        Column(modifier = Modifier.weight(1.3f)) {
             StatisticsLines(ui)
         }
     }
@@ -203,120 +238,116 @@ private fun RawValuesView(ui: UiState, modifier: Modifier) {
 @Composable
 private fun RawLines(r: SensorReading?) {
     val s = r?.sample
-    ValueLine("ax", if (s == null) "–" else g(s.ax))
-    ValueLine("ay", if (s == null) "–" else g(s.ay))
-    ValueLine("az", if (s == null) "–" else g(s.az))
-    ValueLine("wx", if (r == null) "–" else dps(r.wx))
-    ValueLine("wy", if (r == null) "–" else dps(r.wy))
-    ValueLine("wz", if (r == null) "–" else dps(r.wz))
-    ValueLine("Roll", if (r == null) "–" else deg(r.roll))
-    ValueLine("Pitch", if (r == null) "–" else deg(r.pitch))
-    ValueLine("Yaw", if (r == null) "–" else deg(r.yaw))
+    ValueLine(R.string.raw_ax, if (s == null) NO_VALUE else g(s.ax))
+    ValueLine(R.string.raw_ay, if (s == null) NO_VALUE else g(s.ay))
+    ValueLine(R.string.raw_az, if (s == null) NO_VALUE else g(s.az))
+    ValueLine(R.string.raw_wx, if (r == null) NO_VALUE else dps(r.wx))
+    ValueLine(R.string.raw_wy, if (r == null) NO_VALUE else dps(r.wy))
+    ValueLine(R.string.raw_wz, if (r == null) NO_VALUE else dps(r.wz))
+    ValueLine(R.string.raw_roll, if (r == null) NO_VALUE else deg(r.roll))
+    ValueLine(R.string.raw_pitch, if (r == null) NO_VALUE else deg(r.pitch))
+    ValueLine(R.string.raw_yaw, if (r == null) NO_VALUE else deg(r.yaw))
 }
 
 @Composable
 private fun CalculatedLines(r: SensorReading?) {
     if (r == null) {
-        ValueLine("a vertikal", "–")
-        ValueLine("a horizontal", "–")
-        ValueLine("aRes", "–")
+        ValueLine(R.string.raw_vertical, NO_VALUE)
+        ValueLine(R.string.raw_horizontal, NO_VALUE)
+        ValueLine(R.string.raw_ares, NO_VALUE)
         return
     }
     val (vertical, horizontal) = Attitude.of(r)
-    ValueLine("a vertikal", g(vertical), bold = true)
-    ValueLine("a horizontal", String.format(DE, "%.2f g", horizontal), bold = true)
-    ValueLine("aRes", String.format(DE, "%.2f g", r.sample.aRes))
+    ValueLine(R.string.raw_vertical, g(vertical), bold = true)
+    ValueLine(R.string.raw_horizontal, String.format(DE, "%.2f g", horizontal), bold = true)
+    ValueLine(R.string.raw_ares, String.format(DE, "%.2f g", r.sample.aRes))
 }
 
 @Composable
 private fun SideBar(ui: UiState, actions: ScreenActions) {
-    val small = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-    val buttonModifier = Modifier
-        .fillMaxWidth()
-        .height(36.dp)
-    Column(
+    val scroll = rememberScrollState()
+    // Story 56: the bar must fit without scrolling; scrolling is only a safety net and is logged
+    LaunchedEffect(scroll.maxValue) {
+        if (scroll.maxValue > 0) Log.i(LOG_TAG, "UI side bar does not fit, scrolls by ${scroll.maxValue} px")
+    }
+    BoxWithConstraints(
         modifier = Modifier
-            .width(200.dp)
+            .width(SIDE_BAR_WIDTH)
             .fillMaxHeight()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .background(SurfaceWhite)
+            .drawBehind { drawLine(Divider, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 1.dp.toPx()) },
     ) {
-        // Story 56: fixed height of two lines, cut with "…"; the full text is in the log ("status: …")
-        Text(
-            ui.statusText,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Bold,
-            minLines = STATUS_LINES,
-            maxLines = STATUS_LINES,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (ui.view == View.DEFAULT) Text(ui.calibrationStatus, style = MaterialTheme.typography.bodySmall)
-        Spacer(modifier = Modifier.height(2.dp))
-
-        if (ui.view != View.RAW) {
-            val startText = when {
-                ui.measuring -> "Stopp"
-                ui.startPending -> "Start … (verbinde)"
-                else -> "Start"
-            }
-            Button(
-                onClick = actions.onStartStop,
-                enabled = !ui.calibrationRunning && !ui.startPending,
-                modifier = buttonModifier,
-                contentPadding = small,
-            ) { Text(startText) }
-        }
-        if (ui.phase == Phase.IDLE) {
-            OutlinedButton(onClick = actions.onConnect, modifier = buttonModifier, contentPadding = small) {
-                Text("Verbinden")
-            }
-        } else {
-            OutlinedButton(onClick = actions.onDisconnect, modifier = buttonModifier, contentPadding = small) {
-                Text("Trennen")
-            }
-        }
-        if (ui.view != View.DEFAULT) {
-            if (ui.view == View.BARBELL) {
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
-                    CurveCheck(Curve.AV, ui, actions, Modifier.fillMaxWidth())
-                    CurveCheck(Curve.AH, ui, actions, Modifier.fillMaxWidth())
-                }
-            }
-            return@Column
-        }
-        OutlinedButton(
-            onClick = actions.onCalibrate,
-            enabled = ui.phase == Phase.CONNECTED && !ui.calibrationRunning && !ui.measuring && !ui.startPending,
-            modifier = buttonModifier,
-            contentPadding = small,
-        ) { Text("Kalibrieren") }
-        OutlinedButton(
-            onClick = actions.onClearCalibration,
-            enabled = ui.calibrated && !ui.calibrationRunning && !ui.measuring,
-            modifier = buttonModifier,
-            contentPadding = small,
-        ) { Text("Kalibrierung löschen") }
-
-        // Compact check boxes so the whole bar fits the landscape height
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
-            Row {
-                CurveCheck(Curve.AX, ui, actions, Modifier.weight(1f))
-                CurveCheck(Curve.AY, ui, actions, Modifier.weight(1f))
-            }
-            Row {
-                CurveCheck(Curve.AZ, ui, actions, Modifier.weight(1f))
-                CurveCheck(Curve.ARES, ui, actions, Modifier.weight(1f))
+        val minHeight = maxHeight
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 44.dp) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(scroll)
+                    .heightIn(min = minHeight)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                SideBarContent(ui, actions)
             }
         }
     }
 }
 
 @Composable
-private fun CurveCheck(curve: Curve, ui: UiState, actions: ScreenActions, modifier: Modifier) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = curve in ui.visible, onCheckedChange = { actions.onToggleCurve(curve) })
-        Text(curve.label, color = curve.color(), fontWeight = FontWeight.Bold)
+private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
+    val full = Modifier.fillMaxWidth()
+    StatusBlock(ui.status)
+    if (ui.view == View.DEFAULT) {
+        CutText(ui.calibrationStatus, MaterialTheme.typography.bodySmall, TextSecondary, full)
+    }
+
+    if (ui.view != View.RAW) {
+        val startText = when {
+            ui.measuring -> R.string.button_stop
+            ui.startPending -> R.string.button_start_pending
+            else -> R.string.button_start
+        }
+        PrimaryButton(
+            stringResource(startText),
+            actions.onStartStop,
+            enabled = !ui.calibrationRunning && !ui.startPending,
+            modifier = full,
+        )
+    }
+    // Addendum 1: in Default and Hanteltraining no button while connected; "Rohwerte" as before
+    if (ui.view == View.RAW || ui.phase != Phase.CONNECTED) {
+        if (ui.phase == Phase.IDLE) {
+            SecondaryButton(stringResource(R.string.button_connect), actions.onConnect, modifier = full)
+        } else {
+            SecondaryButton(stringResource(R.string.button_disconnect), actions.onDisconnect, modifier = full)
+        }
+    }
+    if (ui.view == View.DEFAULT) {
+        SecondaryButton(
+            stringResource(R.string.button_calibrate),
+            actions.onCalibrate,
+            enabled = ui.phase == Phase.CONNECTED && !ui.calibrationRunning && !ui.measuring && !ui.startPending,
+            modifier = full,
+        )
+    }
+    val curves = ui.view.curves
+    if (curves.isEmpty()) return
+    // Flexible space: the toggles sit at the bottom of the bar
+    Spacer(modifier = Modifier.weight(1f))
+    CurvesHeading(stringResource(R.string.curves_heading_acceleration))
+    // Addendum 1: Default in two rows (X Y Z, then XYZ over the full width); Hanteltraining one row (Z XY)
+    val rows = if (ui.view == View.DEFAULT) listOf(curves.filter { it != Curve.ARES }, listOf(Curve.ARES)) else listOf(curves)
+    for (row in rows) {
+        Row(modifier = full, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            for (curve in row) {
+                CurveToggle(
+                    label = stringResource(curve.buttonLabel),
+                    color = curve.color(),
+                    checked = curve in ui.visible,
+                    onToggle = { actions.onToggleCurve(curve) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
     }
 }
 
@@ -329,46 +360,69 @@ private fun StatisticsLines(ui: UiState) {
             val age = stats.lastSampleAgeNanos
             Text(
                 if (age == null) {
-                    "Noch kein Messwert seit ${d1(stats.durationNanos / 1e9)} s"
+                    stringResource(R.string.raw_no_value_since, d1(stats.durationNanos / 1e9))
                 } else {
-                    "Letzter Messwert vor ${d1(age / 1e9)} s"
+                    stringResource(R.string.raw_last_value_ago, d1(age / 1e9))
                 },
-                style = MaterialTheme.typography.bodySmall,
+                style = MonoStyle,
+                color = TextSecondary,
             )
         }
-        Text("Statistik seit dem Verbinden", style = MaterialTheme.typography.labelLarge)
+        Text(stringResource(R.string.raw_heading_statistics), style = MonoBold, color = Anthracite)
         if (stats == null) {
-            Text("–")
+            Text(NO_VALUE, style = MonoStyle, color = Anthracite)
         } else {
             StatsLines(stats)
         }
-        ValueLine("Verbindungsabbrüche seit App-Start", ui.disconnects.toString())
+        ValueLine(R.string.raw_disconnects, ui.disconnects.toString())
     }
 }
 
 @Composable
 private fun StatsLines(s: StatsSnapshot) {
-    ValueLine("Dauer", duration(s.durationNanos))
-    ValueLine("Messwerte", s.samples.toString())
-    ValueLine("Rate letzte Sekunde", "${d1(s.rateLastSecondHz)} Hz")
-    ValueLine("Rate gesamt", "${d2(s.rateAverageHz)} Hz")
+    ValueLine(R.string.raw_duration, duration(s.durationNanos))
+    ValueLine(R.string.raw_samples, s.samples.toString())
+    ValueLine(R.string.raw_rate_last_second, "${d1(s.rateLastSecondHz)} Hz")
+    ValueLine(R.string.raw_rate_total, "${d2(s.rateAverageHz)} Hz")
     ValueLine(
-        "Abstand min / Mittel / max",
+        R.string.raw_interval,
         "${d1(s.intervalMinMs)} / ${d1(s.intervalMeanMs)} / ${d1(s.intervalMaxMs)} ms",
     )
-    ValueLine("Lücken (> 3 × Mittel)", s.gaps.toString())
-    ValueLine("Verworfene Blöcke", s.rejectedTotal.toString())
+    ValueLine(R.string.raw_gaps, s.gaps.toString())
+    ValueLine(R.string.raw_rejected, s.rejectedTotal.toString())
 }
 
+/**
+ * "ax ........... +0,01 g": label, dotted leader, value in one line. When label and value do not fit in one line,
+ * the label takes the full width (wrapping) and leader and value follow in the next line; the value never wraps.
+ */
 @Composable
-private fun ValueLine(label: String, value: String, bold: Boolean = false) {
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Text(text = label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        Text(
-            text = value,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-            style = MaterialTheme.typography.bodySmall,
+private fun ValueLine(@StringRes label: Int, value: String, bold: Boolean = false) {
+    Layout(
+        content = {
+            Text(stringResource(label), style = MonoStyle, color = Anthracite)
+            Text(LEADER, style = MonoStyle, color = Muted, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+            Text(value, style = if (bold) MonoBold else MonoStyle, color = Anthracite, maxLines = 1, softWrap = false)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val gap = LEADER_GAP.roundToPx()
+        val minLeader = MIN_LEADER.roundToPx()
+        val valueP = measurables[2].measure(Constraints(maxWidth = width))
+        val oneLine = measurables[0].maxIntrinsicWidth(constraints.maxHeight) <= width - valueP.width - minLeader
+        val labelP = measurables[0].measure(
+            Constraints(maxWidth = if (oneLine) width - valueP.width - minLeader else width),
         )
+        val leaderStart = if (oneLine) labelP.width + gap else 0
+        val leaderWidth = (width - valueP.width - gap - leaderStart).coerceAtLeast(0)
+        val leaderP = measurables[1].measure(Constraints.fixed(leaderWidth, valueP.height))
+        // Leader and value sit on the last line (bottom), in both cases
+        val height = if (oneLine) maxOf(labelP.height, valueP.height) else labelP.height + valueP.height
+        layout(width, height) {
+            labelP.place(0, 0)
+            leaderP.place(leaderStart, height - leaderP.height)
+            valueP.place(width - valueP.width, height - valueP.height)
+        }
     }
 }
