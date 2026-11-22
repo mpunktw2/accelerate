@@ -109,7 +109,30 @@ class CalibrationCalculatorTest {
         val (_, step) = run(10.0, { _, _ -> FLAT_G }, push(FLAT_G, Vec3(0.0, 0.0, 1.0), 0.5))
         val r = rejection(step)
         assertEquals("movement_weak", r.key)
-        assertTrue(r.textDe.startsWith("Bewegung zu schwach oder zu senkrecht"))
+        assertEquals("Kalibrierung: zu schwach – zügig ≥ 30 cm schieben", r.messageDe)
+    }
+
+    // ------------------------------------------------------------------ Story 47, addendum 3: message fits the line
+
+    /** Characters the one-line message shows on the S20 before it is cut with "…" (measured 22.11.2026). */
+    private val visibleChars = 52
+
+    @Test
+    fun movementMessagesFitTheMessageLine() {
+        val weak = rejection(run(10.0, { _, _ -> FLAT_G }, push(FLAT_G, Vec3(0.0, 0.0, 1.0), 0.5)).second)
+        val vertical = CalibrationCalculator.evaluateMovement(
+            Vec3(0.0063, 0.1515, 1.0019), 1.21,
+            listOf(
+                Sample(T0, 0.291, -0.151, 1.512),
+                Sample(T0 + S / 10, -0.045, -0.071, 1.341),
+                Sample(T0 + S / 5, -0.020, 0.252, 0.904),
+            ),
+        ).rejection!!
+        for (r in listOf(weak, vertical)) {
+            assertTrue("${r.key}: \"${r.messageDe}\" has ${r.messageDe.length} chars", r.messageDe.length <= visibleChars)
+        }
+        assertTrue(weak.messageDe.endsWith("schieben"))
+        assertTrue(vertical.messageDe.endsWith("schieben"))
     }
 
     // ------------------------------------------------------------------ N1: more vertical than horizontal
@@ -125,7 +148,7 @@ class CalibrationCalculatorTest {
         )
         val ev = CalibrationCalculator.evaluateMovement(g, 1.21, window)
         assertEquals("movement_vertical", ev.rejection?.key)
-        assertEquals("Bewegung zu senkrecht – bitte waagrecht in Bewegungsrichtung anschieben", ev.rejection?.textDe)
+        assertEquals("Kalibrierung: zu senkrecht – flach schieben", ev.rejection?.messageDe)
         assertEquals(0.19, ev.meanHorizontalG, 0.005)
         assertEquals(0.227, ev.meanVerticalG, 0.005)
     }
@@ -228,7 +251,7 @@ class CalibrationCalculatorTest {
         assertEquals(c10.gravityG, c100.gravityG, tol)
 
         // and the same rejection at both rates
-        for (rate in listOf(10.0, 100.0)) {
+        for (rate in listOf(10.0, 50.0, 100.0, 200.0)) {
             val (_, step) = run(rate, { _, _ -> FLAT_G }, { FLAT_G }, moveDurationS = 6.0)
             assertEquals("no_movement", rejection(step).key)
         }
@@ -249,5 +272,18 @@ class CalibrationCalculatorTest {
         assertEquals(0.3, up.az, tol)
         assertEquals(0.0, fwd.ay, tol)
         assertEquals(0.0, fwd.az, tol)
+    }
+
+    @Test
+    fun sameResultAt50And200Hz() {
+        val horizontal = (tiltedG cross Vec3(0.0, 0.0, 1.0)).let { it / it.length }
+        val c10 = calibrate(run(10.0, { _, _ -> tiltedG }, push(tiltedG, horizontal)).second)
+        for (rate in listOf(50.0, 200.0)) {
+            val c = calibrate(run(rate, { _, _ -> tiltedG }, push(tiltedG, horizontal)).second)
+            assertVec(c10.xAxis, c.xAxis)
+            assertVec(c10.yAxis, c.yAxis)
+            assertVec(c10.zAxis, c.zAxis)
+            assertEquals(c10.gravityG, c.gravityG, tol)
+        }
     }
 }

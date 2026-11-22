@@ -143,6 +143,44 @@ fun CurveToggle(label: String, color: Color, checked: Boolean, onToggle: () -> U
     }
 }
 
+/**
+ * Single choice (Story 47, rate): selected = anthracite filled, white text; not selected = white with light border;
+ * disabled = light background, grey text. 44 dp high, no colour dot.
+ */
+@Composable
+fun ChoiceToggle(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val background = when {
+        !enabled -> DisabledBackground
+        selected -> Anthracite
+        else -> SurfaceWhite
+    }
+    val textColor = when {
+        !enabled -> DisabledText
+        selected -> SurfaceWhite
+        else -> TextSecondary
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = background,
+        border = if (selected || !enabled) null else BorderStroke(1.dp, ToggleOffBorder),
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+                onTextLayout = { if (it.hasVisualOverflow) Log.i(LOG_TAG, "UI choice toggle label cut: \"$label\"") },
+            )
+        }
+    }
+}
+
 /** Heading above the curve toggles: like the status title, 15 sp, semi-bold, anthracite (addendum 2). */
 @Composable
 fun CurvesHeading(text: String) {

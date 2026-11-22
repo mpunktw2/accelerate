@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import at.wima.accelerate.MainActivity.Companion.LOG_TAG
+import at.wima.accelerate.chart.DrawTiming
 import at.wima.accelerate.chart.TimeViewport
 import at.wima.accelerate.chart.YAxis
 import at.wima.accelerate.chart.YRange
@@ -25,9 +26,13 @@ import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.View
 import at.wima.accelerate.measurement.curves
 import at.wima.accelerate.sensor.Attitude
+import at.wima.accelerate.sensor.RateResult
+import at.wima.accelerate.sensor.RateSetup
+import at.wima.accelerate.sensor.SampleRate
 import at.wima.accelerate.sensor.AxisCalibration
 import at.wima.accelerate.sensor.CalibrationCalculator
 import at.wima.accelerate.sensor.CalibrationProcedure
+import at.wima.accelerate.sensor.Rejection
 import at.wima.accelerate.sensor.SampleStatistics
 import at.wima.accelerate.sensor.SensorReading
 import at.wima.accelerate.sensor.StatsSnapshot
@@ -67,7 +72,26 @@ data class UiState(
     val view: View = View.FIRST_START,
     /** Last raw reading (all nine values, not calibrated); shown in the view "Rohwerte". */
     val lastReading: SensorReading? = null,
+    /** Selected sample rate (Story 47); applies to all views. */
+    val rate: SampleRate = SampleRate.FIRST_START,
+    /** What the sensor confirmed for [rate]. */
+    val rateState: RateState = RateState.NotConnected,
+    /** A rate change is being written while connected. */
+    val rateChangeRunning: Boolean = false,
 )
+
+/** State of the selected rate in the sensor (Story 47, R6). */
+sealed class RateState {
+    object NotConnected : RateState()
+    object Pending : RateState()
+    object Confirmed : RateState()
+
+    /** The sensor reports another register value than written. */
+    data class NotTaken(val sensorRegister: Int) : RateState()
+
+    /** Not confirmed (no reply, write failed, no write access). */
+    object NotConfirmed : RateState()
+}
 
 /**
  * Owns the sensor connection. Lives across rotation (ViewModel); the activity ends the connection when the
@@ -100,6 +124,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     private val displayStore = DisplayStore(app)
     private val connectionStore = ConnectionStore(app)
     private val viewStore = ViewStore(app)
+    private val rateStore = RateStore(app)
 
     /** "Trennen" was tapped: no automatic connect until "Verbinden" or "Start" (kept across restarts). */
     var manualDisconnect: Boolean = connectionStore.loadManualDisconnect()
@@ -159,6 +184,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         loadCalibration()
         loadDisplay()
         loadView()
+        loadRate()
     }
 
     // ------------------------------------------------------------------ actions from the activity
@@ -175,7 +201,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         lastRawReading = null
         ui = ui.copy(lastReading = null, stats = null)
         setStatus(Phase.CONNECTING, ConnectionStatus.scanning())
-        client.connect(connectionId, tapNanos)
+        ui = ui.copy(rateState = RateState.Pending)
+        client.connect(connectionId, tapNanos, ui.rate)
     }
 
     fun disconnectByUser() {
@@ -236,11 +263,13 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             Wt901BleClient.SetupStep.SCANNING -> ConnectionStatus.scanning()
             Wt901BleClient.SetupStep.CONNECTING -> ConnectionStatus.connecting()
             Wt901BleClient.SetupStep.RETRYING -> ConnectionStatus.retrying()
+            Wt901BleClient.SetupStep.CONFIGURING -> ConnectionStatus.configuring()
         }
         setStatus(Phase.CONNECTING, status)
     }
 
-    override fun onConnected() {
+    override fun onConnected(rate: RateResult) {
+        applyRateResult(rate)
         val now = SystemClock.elapsedRealtimeNanos()
         stats = SampleStatistics(now)
         lastRawReading = null
@@ -364,7 +393,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             )
             is CalibrationProcedure.Step.Still -> "Still halten … ${step.secondsLeft}"
             is CalibrationProcedure.Step.Move ->
-                "Jetzt zügig in Bewegungsrichtung anschieben (noch ${step.secondsLeft} s)"
+                "Jetzt zügig mindestens 30 cm in Bewegungsrichtung schieben – flach, nicht anstoßen (noch ${step.secondsLeft} s)"
             is CalibrationProcedure.Step.Finished -> {
                 finishCalibration(step.outcome)
                 return
@@ -378,14 +407,14 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val message = when (outcome) {
             is CalibrationProcedure.Outcome.Rejected -> {
                 Log.i(LOG_TAG, "CALIB result reject reason=${outcome.rejection.key}")
-                UiMessage.error("Kalibrierung nicht übernommen: ${outcome.rejection.textDe}${keptSuffix()}")
+                UiMessage.error("${outcome.rejection.messageDe}${keptSuffix()}")
             }
             is CalibrationProcedure.Outcome.Success -> {
                 val c = outcome.calibration(System.currentTimeMillis())
                 val invalid = c.validate()
                 if (invalid != null) {
                     Log.i(LOG_TAG, "CALIB result reject reason=internal_${invalid.key} ${c.format()}")
-                    UiMessage.error("Kalibrierung nicht übernommen: interner Fehler (${invalid.textDe})${keptSuffix()}")
+                    UiMessage.error("${Rejection.PREFIX_NOT_OK}interner Fehler (${invalid.textDe})${keptSuffix()}")
                 } else {
                     calibration = c
                     storedInvalidTextDe = null
@@ -481,6 +510,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             else -> "no"
         }
         Log.i(LOG_TAG, "MEAS start conn=$connectionId view=${ui.view.key} calibrated=$calibrated")
+        DrawTiming.reset()
         ui = ui.copy(
             measuring = true,
             message = null,
@@ -503,6 +533,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             "MEAS stop reason=$reason n=$n dur_s=${fmt(duration, "%.2f")} rate_hz=${fmt(rate, "%.3f")} " +
                 "max_index_vs_arrival_ms=${fmt(maxDiff, "%.1f")}",
         )
+        Log.i(LOG_TAG, "DRAW ${DrawTiming.summary()}")
         val why = when (reason) {
             "lost" -> " (Verbindung verloren)"
             "bt_off" -> " (Bluetooth ausgeschaltet)"
@@ -708,9 +739,107 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     }
 
     private fun setStatus(phase: Phase, status: ConnectionStatus) {
+        if (phase == Phase.IDLE && (ui.rateState != RateState.NotConnected || ui.rateChangeRunning)) {
+            ui = ui.copy(rateState = RateState.NotConnected, rateChangeRunning = false)
+        }
         if (phase == ui.phase && status == ui.status && disconnects == ui.disconnects) return
         Log.i(LOG_TAG, "status: ${status.logText}")
         ui = ui.copy(phase = phase, status = status, disconnects = disconnects)
+    }
+
+    // ------------------------------------------------------------------ sample rate (Story 47)
+
+    private fun loadRate() {
+        val key = rateStore.loadKey()
+        val rate = when {
+            key == null -> {
+                Log.i(LOG_TAG, "RATE load ${SampleRate.FIRST_START.key} Hz (first start)")
+                SampleRate.FIRST_START
+            }
+            else -> {
+                val r = SampleRate.fromKey(key)
+                if (r == null) {
+                    Log.i(LOG_TAG, "RATE load unknown value=\"$key\" -> ${SampleRate.FIRST_START.key} Hz")
+                    SampleRate.FIRST_START
+                } else {
+                    Log.i(LOG_TAG, "RATE load ${r.key} Hz")
+                    r
+                }
+            }
+        }
+        ui = ui.copy(rate = rate)
+    }
+
+    /** Rate chosen in "Rohwerte": saved at once; written to the sensor at once when connected (R3). */
+    fun selectRate(rate: SampleRate) {
+        val reason = when {
+            ui.measuring -> "measuring"
+            procedure != null -> "calibrating"
+            startPending -> "start_pending"
+            ui.phase == Phase.CONNECTING -> "connecting"
+            ui.rateChangeRunning -> "change_running"
+            else -> null
+        }
+        if (reason != null) {
+            Log.i(LOG_TAG, "RATE select ${rate.key} Hz ignored reason=$reason")
+            return
+        }
+        // Tapping the selected rate again only writes again when it is not confirmed yet
+        val retry = ui.phase == Phase.CONNECTED && ui.rateState != RateState.Confirmed
+        if (rate == ui.rate && !retry) return
+        val saved = rateStore.save(rate)
+        Log.i(LOG_TAG, "RATE select ${rate.key} Hz saved ok=$saved phase=${ui.phase}")
+        ui = ui.copy(rate = rate)
+        if (!saved) {
+            ui = ui.copy(message = UiMessage.error("Rate gewählt, aber Speichern fehlgeschlagen – gilt nur bis zum Schließen der App"))
+            logMessage(ui.message)
+        }
+        if (ui.phase == Phase.CONNECTED && client.changeRate(rate)) {
+            ui = ui.copy(rateState = RateState.Pending, rateChangeRunning = true)
+        }
+    }
+
+    override fun onRateChanged(result: RateResult) {
+        ui = ui.copy(rateChangeRunning = false)
+        applyRateResult(result)
+        if (result !is RateResult.Confirmed) return
+        // F1: statistics start anew after a confirmed change, so old and new rate do not mix
+        val now = SystemClock.elapsedRealtimeNanos()
+        stats?.let {
+            Log.i(
+                LOG_TAG,
+                formatStatsLine("summary", connectionId, it.snapshot(now), disconnects, listOf("end" to "rate_change")),
+            )
+        }
+        val fresh = SampleStatistics(now)
+        stats = fresh
+        ui = ui.copy(stats = fresh.snapshot(now))
+    }
+
+    /** Shows the result of setting the rate: state for "Rate gewählt" and, when not confirmed, a message (R5). */
+    private fun applyRateResult(result: RateResult) {
+        val hz = result.requested.hz
+        when (result) {
+            is RateResult.Confirmed -> ui = ui.copy(rateState = RateState.Confirmed)
+            is RateResult.NotConfirmed -> {
+                val register = result.sensorRegister
+                val text = when (result.reason) {
+                    RateResult.Reason.WRONG_VALUE -> {
+                        val sensor = SampleRate.fromRegister(register ?: -1)?.let { "${it.hz} Hz" }
+                            ?: "Register ${RateSetup.hex(register ?: -1)}"
+                        "Rate $hz Hz nicht übernommen – Sensor liefert $sensor"
+                    }
+                    RateResult.Reason.NO_REPLY -> "Rate $hz Hz nicht bestätigt – keine Antwort vom Sensor"
+                    RateResult.Reason.WRITE_FAILED -> "Rate $hz Hz nicht bestätigt – Schreiben fehlgeschlagen (${result.detail})"
+                    RateResult.Reason.NO_WRITE_ACCESS -> "Rate nicht einstellbar – Sensor ohne Schreibzugang (FFE9)"
+                }
+                ui = ui.copy(
+                    rateState = if (register != null) RateState.NotTaken(register) else RateState.NotConfirmed,
+                    message = UiMessage.error(text),
+                )
+                logMessage(ui.message)
+            }
+        }
     }
 
     /** Story 58: the message line shows one line (cut with "…"); the full text goes to the log. */

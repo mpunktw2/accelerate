@@ -110,4 +110,14 @@ class RecordingTest {
     fun wrongNumberOfValuesIsRefused() {
         Recording(View.BARBELL.curves).add(0L, doubleArrayOf(1.0))
     }
+
+    @Test
+    fun rateAndDurationAt50And200Hz() {
+        for ((hz, stepNanos) in listOf(50 to 20_000_000L, 200 to 5_000_000L)) {
+            val r = Recording()
+            for (i in 0 until hz * 10) r.add(i * stepNanos, Sample(i * stepNanos, 0.0, 0.0, 1.0))
+            assertEquals(hz.toDouble(), r.rateHz()!!, 1e-6)
+            assertEquals((hz * 10 - 1).toDouble() / hz, r.durationS()!!, 1e-9)
+        }
+    }
 }

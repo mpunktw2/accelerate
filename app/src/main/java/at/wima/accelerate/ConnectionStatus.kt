@@ -38,6 +38,8 @@ data class ConnectionStatus(val kind: StatusKind, val title: String, val detail:
         /** 4 */ fun retrying() = ConnectionStatus(StatusKind.CONNECTING, "Verbinde …", "zweiter Versuch")
         /** 5 */ fun connected() = ConnectionStatus(StatusKind.CONNECTED, "Verbunden")
         /** 6 */ fun manualDisconnect() = ConnectionStatus(StatusKind.DISCONNECTED, "Getrennt", "von Hand – $TAP_CONNECT")
+        /** 34 (Story 47) */ fun configuring() =
+            ConnectionStatus(StatusKind.CONNECTING, "Verbinde …", "stelle Abtastrate ein")
         /** 7 */ fun background() = ConnectionStatus(StatusKind.DISCONNECTED, "Getrennt", "App im Hintergrund")
 
         // --- connection lost

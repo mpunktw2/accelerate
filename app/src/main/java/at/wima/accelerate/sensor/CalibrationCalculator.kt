@@ -3,8 +3,20 @@ package at.wima.accelerate.sensor
 import java.util.Locale
 import kotlin.math.abs
 
-/** Why a calibration was not accepted. [key] for logs, [textDe] for the screen. */
-class Rejection(val key: String, val textDe: String)
+/**
+ * Why a calibration was not accepted. [key] for logs, [textDe] for the screen. [messageDe] is the start of the
+ * one-line message (prefix + text); it must fit the message line without being cut (Story 47, addendum 3).
+ */
+class Rejection(val key: String, val textDe: String, private val prefixDe: String = PREFIX_NOT_OK) {
+    val messageDe: String get() = prefixDe + textDe
+
+    companion object {
+        const val PREFIX_NOT_OK = "Kalibrierung nicht ok: "
+
+        /** Shorter prefix for the movement rejections, so the instruction fits in the line (addendum 3). */
+        const val PREFIX_SHORT = "Kalibrierung: "
+    }
+}
 
 /** Still phase: gravity vector g from the mean of all still samples. */
 class StillEvaluation(
@@ -123,19 +135,13 @@ object CalibrationCalculator {
         if (meanAbs < MOVEMENT_THRESHOLD_G) {
             return MovementEvaluation(
                 onsetS, window.size, mean, meanAbs, meanVertical, null, null,
-                Rejection(
-                    "movement_weak",
-                    "Bewegung zu schwach oder zu senkrecht – bitte waagrecht in Bewegungsrichtung bewegen",
-                ),
+                Rejection("movement_weak", "zu schwach – zügig ≥ 30 cm schieben", Rejection.PREFIX_SHORT),
             )
         }
         if (abs(meanVertical) > meanAbs) {
             return MovementEvaluation(
                 onsetS, window.size, mean, meanAbs, meanVertical, null, null,
-                Rejection(
-                    "movement_vertical",
-                    "Bewegung zu senkrecht – bitte waagrecht in Bewegungsrichtung anschieben",
-                ),
+                Rejection("movement_vertical", "zu senkrecht – flach schieben", Rejection.PREFIX_SHORT),
             )
         }
         val x = mean / meanAbs

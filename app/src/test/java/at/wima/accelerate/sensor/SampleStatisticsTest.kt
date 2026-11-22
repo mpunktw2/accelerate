@@ -138,4 +138,77 @@ class SampleStatisticsTest {
             line,
         )
     }
+    // ------------------------------------------------------------------ Story 47: higher rates, gap rule
+
+    @Test
+    fun ratesAtFiftyAndTwoHundredHertz() {
+        for ((hz, stepMs) in listOf(50 to 20L, 200 to 5L)) {
+            val stats = SampleStatistics(start)
+            val last = regular(stats, hz * 5, stepMs) // 5 s
+            val s = stats.snapshot(last)
+            assertEquals(hz.toDouble(), s.rateAverageHz!!, 1e-6)
+            assertEquals(hz.toDouble(), s.rateLastSecondHz, 1e-9)
+            assertEquals(0, s.gaps)
+        }
+    }
+
+    @Test
+    fun bundledArrivalsAt200HzGiveNoGaps() {
+        // 200 Hz, but arriving in bundles of 10 every 50 ms (intervals 0 ms and 50 ms)
+        val stats = SampleStatistics(start)
+        var t = start
+        repeat(200) {
+            repeat(10) { stats.onSample(t) }
+            t += 50 * ms
+        }
+        val s = stats.snapshot(t)
+        assertEquals(0, s.gaps)
+        assertEquals(200.0, s.rateAverageHz!!, 1.0)
+    }
+
+    @Test
+    fun realGapAt200HzIsFound() {
+        val stats = SampleStatistics(start)
+        var t = start
+        repeat(1000) {
+            stats.onSample(t)
+            t += 5 * ms
+        }
+        t += 400 * ms // 405 ms without values
+        repeat(100) {
+            stats.onSample(t)
+            t += 5 * ms
+        }
+        assertEquals(1, stats.snapshot(t).gaps)
+    }
+
+    @Test
+    fun shortPauseAt200HzBelowMinimumIsNoGap() {
+        val stats = SampleStatistics(start)
+        var t = start
+        repeat(1000) {
+            stats.onSample(t)
+            t += 5 * ms
+        }
+        t += 150 * ms // 155 ms: more than 3 x 5 ms, but below 250 ms
+        stats.onSample(t)
+        assertEquals(0, stats.snapshot(t).gaps)
+    }
+
+    @Test
+    fun tenHertzGapRuleAsBefore() {
+        // 3 x mean interval (about 100 ms) is the limit: 290 ms no gap, 330 ms gap
+        val stats = SampleStatistics(start)
+        var t = start
+        repeat(50) {
+            stats.onSample(t)
+            t += 100 * ms
+        }
+        t += 190 * ms
+        stats.onSample(t)
+        assertEquals(0, stats.snapshot(t).gaps)
+        t += 330 * ms
+        stats.onSample(t)
+        assertEquals(1, stats.snapshot(t).gaps)
+    }
 }

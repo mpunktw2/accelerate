@@ -25,13 +25,20 @@ data class StatsSnapshot(
 /**
  * Statistics of one connection, starting at [connectedAtNanos] (time the connection became usable).
  * All timestamps are SystemClock.elapsedRealtimeNanos() values; no Android dependency here.
+ *
+ * Story 47: running values over the whole connection (count, first/last time, min/max interval, gaps) instead of
+ * all intervals, so memory and work do not grow with the connection; the time stamps of the last
+ * [GAP_WINDOW_NANOS] are only kept as reference for the gap rule.
  */
 class SampleStatistics(private val connectedAtNanos: Long) {
     private var sampleCount = 0L
     private var firstSampleNanos = NO_TIME
     private var lastSampleNanos = NO_TIME
-    private var intervals = LongArray(INITIAL_CAPACITY)
-    private var intervalCount = 0
+    private var intervalCount = 0L
+    private var intervalMin = Long.MAX_VALUE
+    private var intervalMax = Long.MIN_VALUE
+    private var gaps = 0
+    private val window = ArrayDeque<Long>()
     private val lastSecond = ArrayDeque<Long>()
     private val rejected = IntArray(RejectReason.entries.size)
     private var notificationCount = 0L
@@ -44,14 +51,30 @@ class SampleStatistics(private val connectedAtNanos: Long) {
 
     fun onSample(timestampNanos: Long) {
         if (lastSampleNanos != NO_TIME) {
-            addInterval(timestampNanos - lastSampleNanos)
+            val interval = timestampNanos - lastSampleNanos
+            intervalCount++
+            if (interval < intervalMin) intervalMin = interval
+            if (interval > intervalMax) intervalMax = interval
+            if (isGap(interval)) gaps++
         } else {
             firstSampleNanos = timestampNanos
         }
         lastSampleNanos = timestampNanos
         sampleCount++
+        window.addLast(timestampNanos)
+        while (window.size > 2 && window.first() < timestampNanos - GAP_WINDOW_NANOS) window.removeFirst()
         lastSecond.addLast(timestampNanos)
         pruneLastSecond(timestampNanos)
+    }
+
+    /**
+     * Gap rule (Story 47, R7): longer than [GAP_FACTOR] times the mean interval of the window and at least
+     * [GAP_MIN_NANOS]. The mean comes from count and span, so values arriving in bundles do not count as gaps.
+     */
+    private fun isGap(intervalNanos: Long): Boolean {
+        val meanInWindow = if (window.size >= 2) (window.last() - window.first()).toDouble() / (window.size - 1) else null
+        val limit = maxOf(meanInWindow?.let { GAP_FACTOR * it } ?: 0.0, GAP_MIN_NANOS.toDouble())
+        return intervalNanos > limit
     }
 
     fun onRejected(reason: RejectReason) {
@@ -60,23 +83,8 @@ class SampleStatistics(private val connectedAtNanos: Long) {
 
     fun snapshot(nowNanos: Long): StatsSnapshot {
         pruneLastSecond(nowNanos)
-
-        var min = Long.MAX_VALUE
-        var max = Long.MIN_VALUE
-        var sum = 0L
-        for (i in 0 until intervalCount) {
-            val v = intervals[i]
-            if (v < min) min = v
-            if (v > max) max = v
-            sum += v
-        }
-        val mean = if (intervalCount > 0) sum.toDouble() / intervalCount else null
-        var gaps = 0
-        if (mean != null) {
-            for (i in 0 until intervalCount) {
-                if (intervals[i] > GAP_FACTOR * mean) gaps++
-            }
-        }
+        val hasIntervals = intervalCount > 0
+        val mean = if (hasIntervals) (lastSampleNanos - firstSampleNanos).toDouble() / intervalCount else null
 
         val rateAverage = if (sampleCount >= 2 && lastSampleNanos > firstSampleNanos) {
             (sampleCount - 1) / ((lastSampleNanos - firstSampleNanos) / NANOS_PER_SECOND)
@@ -89,7 +97,7 @@ class SampleStatistics(private val connectedAtNanos: Long) {
         } else {
             maxOf(
                 firstSampleNanos - connectedAtNanos,
-                if (intervalCount > 0) max else 0L,
+                if (hasIntervals) intervalMax else 0L,
                 nowNanos - lastSampleNanos,
             )
         }
@@ -99,9 +107,9 @@ class SampleStatistics(private val connectedAtNanos: Long) {
             samples = sampleCount,
             rateLastSecondHz = lastSecond.size.toDouble(),
             rateAverageHz = rateAverage,
-            intervalMinMs = if (intervalCount > 0) min / NANOS_PER_MILLI else null,
+            intervalMinMs = if (hasIntervals) intervalMin / NANOS_PER_MILLI else null,
             intervalMeanMs = mean?.let { it / NANOS_PER_MILLI },
-            intervalMaxMs = if (intervalCount > 0) max / NANOS_PER_MILLI else null,
+            intervalMaxMs = if (hasIntervals) intervalMax / NANOS_PER_MILLI else null,
             gaps = gaps,
             rejectedTotal = rejected.sum(),
             rejectedByReason = RejectReason.entries.associateWith { rejected[it.ordinal] },
@@ -112,13 +120,6 @@ class SampleStatistics(private val connectedAtNanos: Long) {
         )
     }
 
-    private fun addInterval(intervalNanos: Long) {
-        if (intervalCount == intervals.size) {
-            intervals = intervals.copyOf(intervals.size * 2)
-        }
-        intervals[intervalCount++] = intervalNanos
-    }
-
     /** Keeps only samples within the last second (timestamp > now - 1 s). */
     private fun pruneLastSecond(nowNanos: Long) {
         while (lastSecond.isNotEmpty() && lastSecond.first() <= nowNanos - ONE_SECOND_NANOS) {
@@ -127,10 +128,16 @@ class SampleStatistics(private val connectedAtNanos: Long) {
     }
 
     companion object {
-        /** A gap is an interval longer than this factor times the mean interval of the connection. */
+        /** A gap is an interval longer than this factor times the mean interval of the window ... */
         const val GAP_FACTOR = 3.0
+
+        /** ... and at least this long (Story 47: bundled arrivals at high rates are no gaps). */
+        const val GAP_MIN_NANOS = 250_000_000L
+
+        /** Time span of the reference window for the gap rule. */
+        const val GAP_WINDOW_NANOS = 10_000_000_000L
+
         private const val NO_TIME = Long.MIN_VALUE
-        private const val INITIAL_CAPACITY = 1024
         private const val ONE_SECOND_NANOS = 1_000_000_000L
         private const val NANOS_PER_SECOND = 1_000_000_000.0
         private const val NANOS_PER_MILLI = 1_000_000.0

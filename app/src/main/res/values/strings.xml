@@ -31,6 +31,15 @@
     <string name="curve_xy">XY</string>
     <string name="curve_xyz">XYZ</string>
 
+    <!-- Sample rate (Story 47) -->
+    <string name="rate_heading">Abtastrate</string>
+    <string name="rate_selected">Rate gewählt</string>
+    <string name="rate_hz">%1$d Hz</string>
+    <string name="rate_pending">%1$d Hz …</string>
+    <string name="rate_not_taken">%1$d Hz – Sensor %2$s</string>
+    <string name="rate_not_confirmed">%1$d Hz – nicht bestätigt</string>
+    <string name="rate_register">Reg. 0x%1$02X</string>
+
     <!-- Chart axis titles -->
     <string name="axis_acceleration">a [g]</string>
     <string name="axis_time">t [s]</string>

@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
             onPan = viewModel::pan,
             onResetView = viewModel::resetView,
             onSelectView = viewModel::selectView,
+            onSelectRate = viewModel::selectRate,
         )
         setContent {
             AccelerateTheme {

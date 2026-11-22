@@ -22,8 +22,8 @@ import at.wima.accelerate.MainActivity.Companion.LOG_TAG
 import java.util.UUID
 
 /**
- * BLE connection to the WT901BLE: scan for the fixed address, connect, enable notifications (CCCD only, no
- * commands are written to the sensor), deliver notifications, disconnect.
+ * BLE connection to the WT901BLE: scan for the fixed address, connect, enable notifications, set the sample rate
+ * (Story 47: commands to FFE9, see [RateSetup]), deliver notifications, disconnect.
  *
  * All [Listener] calls and all internal state changes happen on the thread of [handler] (main thread).
  * GATT callbacks arrive on a binder thread; their receive time is taken there and the work is posted.
@@ -39,8 +39,11 @@ class Wt901BleClient(
         /** Setup step changed (scanning or connecting). */
         fun onSetupStep(step: SetupStep)
 
-        /** Notifications are enabled; data flows from now on. */
-        fun onConnected()
+        /** Notifications are enabled and the rate was set (or not, see [rate]); data flows from now on. */
+        fun onConnected(rate: RateResult)
+
+        /** Result of [changeRate] while connected. */
+        fun onRateChanged(result: RateResult)
 
         /** One notification with its receive time (SystemClock.elapsedRealtimeNanos()). */
         fun onNotification(bytes: ByteArray, timestampNanos: Long)
@@ -52,9 +55,10 @@ class Wt901BleClient(
         fun onConnectionLost(status: Int)
     }
 
-    enum class SetupStep { SCANNING, CONNECTING, RETRYING }
+    enum class SetupStep { SCANNING, CONNECTING, RETRYING, CONFIGURING }
 
-    private enum class State { IDLE, SCANNING, CONNECTING, RETRY_WAIT, CONNECTED, DISCONNECTING }
+    /** CONFIGURING: notifications are on, the rate is being set (Story 47); still part of the setup. */
+    private enum class State { IDLE, SCANNING, CONNECTING, RETRY_WAIT, CONFIGURING, CONNECTED, DISCONNECTING }
 
     private var state = State.IDLE
     private var connectionId = 0
@@ -66,6 +70,15 @@ class Wt901BleClient(
     private val seenOtherDevices = HashSet<String>()
     private var notificationsBeforeSetupComplete = 0
 
+    // Story 47: setting the rate
+    private var connectRate = SampleRate.FIRST_START
+    private var writeCharacteristic: BluetoothGattCharacteristic? = null
+    private var rateSetup: RateSetup? = null
+    private var writeInFlight = false
+    private var inFlightSeq = 0
+    private var pendingSend: RateSetup.Action.Send? = null
+    private val configTimeout = Runnable { onConfigTimeout() }
+
     private val scanTimeout = Runnable { onScanTimeout() }
     private val setupTimeout = Runnable { onSetupTimeout() }
     private val retryRunnable = Runnable { onRetryDue() }
@@ -74,14 +87,18 @@ class Wt901BleClient(
         finishDisconnect()
     }
 
-    /** Starts scan and connection. [connectionId] numbers the log lines; [tapNanos] is the time of the tap. */
-    fun connect(connectionId: Int, tapNanos: Long) {
+    /**
+     * Starts scan and connection. [connectionId] numbers the log lines; [tapNanos] is the time of the tap;
+     * [rate] is written to the sensor after the notifications are on.
+     */
+    fun connect(connectionId: Int, tapNanos: Long, rate: SampleRate) {
         if (state != State.IDLE) {
             log("connect requested in state $state, closing previous connection first")
             closeNow("new connect")
         }
         this.connectionId = connectionId
         this.tapNanos = tapNanos
+        connectRate = rate
         seenOtherDevices.clear()
         notificationsBeforeSetupComplete = 0
         device = null
@@ -118,12 +135,16 @@ class Wt901BleClient(
     fun disconnect(why: String) {
         when (state) {
             State.IDLE -> log("disconnect ($why) requested, already idle")
-            State.SCANNING, State.CONNECTING, State.RETRY_WAIT -> {
+            State.SCANNING, State.CONNECTING, State.RETRY_WAIT, State.CONFIGURING -> {
                 log("setup aborted ($why) in state $state")
                 closeNow(why)
             }
             State.CONNECTED -> {
                 log("disconnect ($why): disabling notifications")
+                if (rateSetup != null) log("rate change dropped by disconnect")
+                rateSetup = null
+                pendingSend = null
+                handler.removeCallbacks(configTimeout)
                 state = State.DISCONNECTING
                 val g = gatt
                 val c = characteristic
@@ -138,12 +159,41 @@ class Wt901BleClient(
         }
     }
 
+    /**
+     * Writes a new rate while connected and reads it back (Story 47, V2); the result comes with
+     * [Listener.onRateChanged]. Returns false (logged) when not connected or a rate change is already running.
+     */
+    fun changeRate(rate: SampleRate): Boolean {
+        if (state != State.CONNECTED) {
+            log("rate change to ${rate.hz} Hz refused, state $state")
+            return false
+        }
+        if (rateSetup != null) {
+            log("rate change to ${rate.hz} Hz refused, a rate change is running")
+            return false
+        }
+        log("rate change to ${rate.hz} Hz")
+        if (writeCharacteristic == null) {
+            listener.onRateChanged(noWriteAccess(rate))
+            return true
+        }
+        val setup = RateSetup(rate, onConnect = false)
+        rateSetup = setup
+        execute(setup, setup.start())
+        return true
+    }
+
     /** Closes everything immediately without waiting for the sensor (Bluetooth off, app destroyed). */
     fun closeNow(why: String) {
         handler.removeCallbacks(scanTimeout)
         handler.removeCallbacks(setupTimeout)
         handler.removeCallbacks(disconnectTimeout)
         handler.removeCallbacks(retryRunnable)
+        handler.removeCallbacks(configTimeout)
+        rateSetup = null
+        writeInFlight = false
+        pendingSend = null
+        writeCharacteristic = null
         retry.abort()
         if (state == State.SCANNING) stopScan()
         val g = gatt
@@ -273,6 +323,10 @@ class Wt901BleClient(
             handler.post { onDescriptorWriteOnMain(g, status) }
         }
 
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            handler.post { onCharacteristicWriteOnMain(g, status) }
+        }
+
         // Android 13+ (API 33)
         override fun onCharacteristicChanged(
             g: BluetoothGatt,
@@ -312,7 +366,7 @@ class Wt901BleClient(
         }
         if (newState != BluetoothProfile.STATE_DISCONNECTED) return
         when (state) {
-            State.CONNECTING -> {
+            State.CONNECTING, State.CONFIGURING -> {
                 closeNow("disconnected during setup")
                 fail(ConnectionStatus.setupFailed(statusDe(status)), "disconnected during setup, status=$status", status)
             }
@@ -356,6 +410,9 @@ class Wt901BleClient(
             return
         }
         characteristic = c
+        // Story 47: without FFE9 the connection still works, only the rate cannot be set (R5)
+        writeCharacteristic = service.getCharacteristic(WRITE_CHARACTERISTIC_UUID)
+        if (writeCharacteristic == null) log("write characteristic $WRITE_CHARACTERISTIC_UUID not found, rate cannot be set")
         if (!writeCccd(g, c, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
             closeNow("cccd write not started")
             fail(ConnectionStatus.notificationsFailed(null), "cccd enable write could not be started")
@@ -376,11 +433,7 @@ class Wt901BleClient(
                 if (retry.isRetryAttempt) log("retry result=ok")
                 val accepted = g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                 log("connection priority HIGH requested, accepted=$accepted")
-                if (notificationsBeforeSetupComplete > 0) {
-                    log("$notificationsBeforeSetupComplete notifications arrived before setup was complete and were not evaluated")
-                }
-                state = State.CONNECTED
-                listener.onConnected()
+                startConfiguring()
             }
             State.DISCONNECTING -> {
                 log("cccd disable status=$status")
@@ -396,10 +449,157 @@ class Wt901BleClient(
             log("notification from unexpected characteristic ${c.uuid} ignored, len=${bytes.size}")
             return
         }
+        // Story 47: an awaited register reply (0x55 0x71) goes to the rate setup, not to the parser (logged there)
+        val setup = rateSetup
+        if (setup != null && (state == State.CONFIGURING || state == State.CONNECTED)) {
+            val action = setup.onReply(SensorCommand.parseReply(bytes, awaitedRegister))
+            if (action != null) {
+                log("register reply consumed: ${Wt901Parser.toHex(bytes)}")
+                execute(setup, action)
+                // The same notification may carry data blocks: those go on as usual, only the reply is taken out
+                val rest = SensorCommand.withoutReplies(bytes)
+                when {
+                    rest.isEmpty() -> Unit
+                    state == State.CONNECTED -> listener.onNotification(rest, t)
+                    state == State.CONFIGURING -> notificationsBeforeSetupComplete++
+                }
+                return
+            }
+        }
         when (state) {
             State.CONNECTED -> listener.onNotification(bytes, t)
-            State.CONNECTING -> notificationsBeforeSetupComplete++
+            State.CONNECTING, State.CONFIGURING -> notificationsBeforeSetupComplete++
             else -> Unit // disconnecting: data after the user's stop is not evaluated
+        }
+    }
+
+    // ------------------------------------------------------------------ rate (Story 47)
+
+    /** Start register of the reply the rate setup waits for. */
+    private var awaitedRegister = SensorCommand.REG_RATE
+
+    /** Notifications are on: set the rate before reporting "connected" (state CONFIGURING). */
+    private fun startConfiguring() {
+        state = State.CONFIGURING
+        listener.onSetupStep(SetupStep.CONFIGURING)
+        log("setting rate ${connectRate.hz} Hz (register ${RateSetup.hex(connectRate.register)}, unlock=${RateSetup.RATE_UNLOCK}, save=${RateSetup.RATE_SAVE})")
+        if (writeCharacteristic == null) {
+            finishConfiguring(noWriteAccess(connectRate))
+            return
+        }
+        val setup = RateSetup(connectRate, onConnect = true)
+        rateSetup = setup
+        execute(setup, setup.start())
+    }
+
+    private fun noWriteAccess(rate: SampleRate): RateResult {
+        log("rate not set: no write characteristic")
+        return RateResult.NotConfirmed(rate, RateResult.Reason.NO_WRITE_ACCESS, "FFE9 missing")
+    }
+
+    /** Carries out one action of the rate setup; one GATT write at a time, each step with its own deadline. */
+    private fun execute(setup: RateSetup, action: RateSetup.Action) {
+        for (line in setup.drainLog()) log(line)
+        if (setup !== rateSetup) return
+        handler.removeCallbacks(configTimeout)
+        when (action) {
+            is RateSetup.Action.Send -> {
+                if (writeInFlight) {
+                    // The reply of a read came before its write confirmation: send after the confirmation
+                    pendingSend = action
+                } else {
+                    send(setup, action)
+                }
+                handler.postDelayed(configTimeout, CONFIG_STEP_TIMEOUT_MS)
+            }
+            is RateSetup.Action.AwaitReply -> {
+                awaitedRegister = action.register
+                handler.postDelayed(configTimeout, CONFIG_STEP_TIMEOUT_MS)
+            }
+            is RateSetup.Action.Finished -> {
+                rateSetup = null
+                pendingSend = null
+                if (state == State.CONFIGURING) finishConfiguring(action.result) else reportRateChange(action.result)
+            }
+        }
+    }
+
+    private fun send(setup: RateSetup, action: RateSetup.Action.Send) {
+        val g = gatt
+        val c = writeCharacteristic
+        if (action.step == RateSetup.Step.READ_BEFORE || action.step == RateSetup.Step.READ_RATE) {
+            awaitedRegister = SensorCommand.REG_RATE
+        } else if (action.step == RateSetup.Step.READ_BANDWIDTH) {
+            awaitedRegister = SensorCommand.REG_BANDWIDTH
+        }
+        if (g == null || c == null) {
+            execute(setup, setup.onWriteResult(action.seq, false, "no gatt") ?: return)
+            return
+        }
+        inFlightSeq = action.seq
+        val error = writeCommand(g, c, action.bytes)
+        log("rate write step=${action.step.key} bytes=${Wt901Parser.toHex(action.bytes)} ${error ?: "started"}")
+        if (error != null) {
+            execute(setup, setup.onWriteResult(action.seq, false, error) ?: return)
+            return
+        }
+        writeInFlight = true
+    }
+
+    private fun onCharacteristicWriteOnMain(g: BluetoothGatt, status: Int) {
+        if (g !== gatt) return
+        writeInFlight = false
+        log("rate write confirmed status=$status")
+        val setup = rateSetup ?: return
+        val action = setup.onWriteResult(inFlightSeq, status == BluetoothGatt.GATT_SUCCESS, "status=$status")
+        val pending = pendingSend
+        pendingSend = null
+        if (pending != null) send(setup, pending)
+        if (action != null) execute(setup, action)
+    }
+
+    private fun onConfigTimeout() {
+        val setup = rateSetup ?: return
+        // A missing confirmation must not block the next write; Android reports a busy GATT as a failed write
+        writeInFlight = false
+        pendingSend = null
+        execute(setup, setup.onTimeout())
+    }
+
+    private fun finishConfiguring(result: RateResult) {
+        handler.removeCallbacks(configTimeout)
+        if (notificationsBeforeSetupComplete > 0) {
+            log("$notificationsBeforeSetupComplete notifications arrived before setup was complete and were not evaluated")
+        }
+        log("rate result ${describe(result)} ${since()}")
+        state = State.CONNECTED
+        listener.onConnected(result)
+    }
+
+    private fun reportRateChange(result: RateResult) {
+        handler.removeCallbacks(configTimeout)
+        log("rate change result ${describe(result)}")
+        listener.onRateChanged(result)
+    }
+
+    private fun describe(r: RateResult): String = when (r) {
+        is RateResult.Confirmed -> "confirmed ${r.requested.hz} Hz"
+        is RateResult.NotConfirmed -> "not_confirmed ${r.requested.hz} Hz reason=${r.reason.key} detail=${r.detail}" +
+            (r.sensorRegister?.let { " sensor=${RateSetup.hex(it)}" } ?: "")
+    }
+
+    /** Write with response to FFE9; null when started, else the reason. */
+    private fun writeCommand(g: BluetoothGatt, c: BluetoothGattCharacteristic, bytes: ByteArray): String? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val result = g.writeCharacteristic(c, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            if (result == BluetoothStatusCodes.SUCCESS) null else "not started, result=$result"
+        } else {
+            @Suppress("DEPRECATION")
+            c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            @Suppress("DEPRECATION")
+            c.value = bytes
+            @Suppress("DEPRECATION")
+            if (g.writeCharacteristic(c)) null else "not started, returned false"
         }
     }
 
@@ -472,7 +672,11 @@ class Wt901BleClient(
         const val SENSOR_ADDRESS = "E3:17:5F:C3:71:CA"
         val SERVICE_UUID: UUID = UUID.fromString("0000ffe5-0000-1000-8000-00805f9a34fb")
         val NOTIFY_CHARACTERISTIC_UUID: UUID = UUID.fromString("0000ffe4-0000-1000-8000-00805f9a34fb")
+        val WRITE_CHARACTERISTIC_UUID: UUID = UUID.fromString("0000ffe9-0000-1000-8000-00805f9a34fb")
         val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+
+        /** Deadline per step of the rate setup (write confirmation or reply), Story 47 D1. */
+        const val CONFIG_STEP_TIMEOUT_MS = 1_000L
 
         const val SCAN_TIMEOUT_MS = 10_000L
         const val SETUP_TIMEOUT_MS = 10_000L

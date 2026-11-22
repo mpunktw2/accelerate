@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -56,8 +57,10 @@ import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.View
 import at.wima.accelerate.measurement.curves
 import at.wima.accelerate.sensor.Attitude
+import at.wima.accelerate.sensor.SampleRate
 import at.wima.accelerate.sensor.SensorReading
 import at.wima.accelerate.sensor.StatsSnapshot
+import at.wima.accelerate.ui.ChoiceToggle
 import at.wima.accelerate.ui.CurveToggle
 import at.wima.accelerate.ui.CurvesHeading
 import at.wima.accelerate.ui.CutText
@@ -88,7 +91,14 @@ private val LEADER = ".".repeat(80)
 
 private const val NO_VALUE = "–"
 
-private val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
+/** Rate toggles per row in "Rohwerte" (Story 47, F3). */
+private const val RATES_PER_ROW = 3
+
+/**
+ * Addendum 1 (Story 47): line height 16 -> 14 sp and no extra gap between the lines of the three columns, so the
+ * statistics column fits without scrolling; every line is 14 sp high, single or wrapped.
+ */
+private val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 14.sp)
 private val MonoBold = MonoStyle.copy(fontWeight = FontWeight.Bold)
 
 /** Message line, kind error or hint: same style as the status title. */
@@ -117,6 +127,7 @@ class ScreenActions(
     val onPan: (Double) -> Unit,
     val onResetView: () -> Unit,
     val onSelectView: (View) -> Unit,
+    val onSelectRate: (SampleRate) -> Unit,
 )
 
 /** Landscape layout: chart (large) on the left, narrow bar with status and buttons on the right. */
@@ -220,11 +231,11 @@ private fun RawValuesView(ui: UiState, modifier: Modifier) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         val r = ui.lastReading
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(stringResource(R.string.raw_heading_sensor), style = MonoBold, color = Anthracite)
             RawLines(r)
         }
-        Column(modifier = Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1.1f)) {
             Text(stringResource(R.string.raw_heading_calculated), style = MonoBold, color = Anthracite)
             CalculatedLines(r)
         }
@@ -329,6 +340,7 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
             modifier = full,
         )
     }
+    if (ui.view == View.RAW) RateSelection(ui, actions)
     val curves = ui.view.curves
     if (curves.isEmpty()) return
     // Flexible space: the toggles sit at the bottom of the bar
@@ -351,10 +363,50 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
     }
 }
 
+/** Story 47: choice of the sample rate in "Rohwerte", two rows of at most 3; locked while it must not change (R1). */
+@Composable
+private fun RateSelection(ui: UiState, actions: ScreenActions) {
+    val locked = ui.measuring || ui.calibrationRunning || ui.startPending || ui.phase == Phase.CONNECTING ||
+        ui.rateChangeRunning
+    Spacer(modifier = Modifier.height(8.dp))
+    CurvesHeading(stringResource(R.string.rate_heading))
+    for (row in SampleRate.entries.chunked(RATES_PER_ROW)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            for (rate in row) {
+                ChoiceToggle(
+                    label = stringResource(R.string.rate_hz, rate.hz),
+                    selected = rate == ui.rate,
+                    enabled = !locked,
+                    onClick = { actions.onSelectRate(rate) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            // Keep the width of a full row in a shorter last row
+            repeat(RATES_PER_ROW - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+        }
+    }
+}
+
+/** "50 Hz", "50 Hz …" while setting, or with the reason when the sensor did not confirm it (R6). */
+@Composable
+private fun rateText(ui: UiState): String {
+    val hz = ui.rate.hz
+    return when (val s = ui.rateState) {
+        RateState.NotConnected, RateState.Confirmed -> stringResource(R.string.rate_hz, hz)
+        RateState.Pending -> stringResource(R.string.rate_pending, hz)
+        RateState.NotConfirmed -> stringResource(R.string.rate_not_confirmed, hz)
+        is RateState.NotTaken -> {
+            val sensor = SampleRate.fromRegister(s.sensorRegister)?.let { stringResource(R.string.rate_hz, it.hz) }
+                ?: stringResource(R.string.rate_register, s.sensorRegister)
+            stringResource(R.string.rate_not_taken, hz, sensor)
+        }
+    }
+}
+
 /** Age of the last value, statistics since connecting and disconnects (view "Rohwerte", formerly "Details"). */
 @Composable
 private fun StatisticsLines(ui: UiState) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column {
         val stats = ui.stats
         if (ui.phase == Phase.CONNECTED && stats != null) {
             val age = stats.lastSampleAgeNanos
@@ -369,6 +421,7 @@ private fun StatisticsLines(ui: UiState) {
             )
         }
         Text(stringResource(R.string.raw_heading_statistics), style = MonoBold, color = Anthracite)
+        ValueLine(R.string.rate_selected, rateText(ui), bold = ui.rateState is RateState.NotTaken || ui.rateState == RateState.NotConfirmed)
         if (stats == null) {
             Text(NO_VALUE, style = MonoStyle, color = Anthracite)
         } else {

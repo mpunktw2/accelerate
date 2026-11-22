@@ -19,6 +19,7 @@ class ConnectionStatusTest {
         check(ConnectionStatus.connecting(), StatusKind.CONNECTING, "Verbinde …", "baue Verbindung auf")
         check(ConnectionStatus.retrying(), StatusKind.CONNECTING, "Verbinde …", "zweiter Versuch")
         check(ConnectionStatus.connected(), StatusKind.CONNECTED, "Verbunden", null)
+        check(ConnectionStatus.configuring(), StatusKind.CONNECTING, "Verbinde …", "stelle Abtastrate ein")
         check(ConnectionStatus.manualDisconnect(), StatusKind.DISCONNECTED, "Getrennt", "von Hand – „Verbinden“ tippen")
         check(ConnectionStatus.background(), StatusKind.DISCONNECTED, "Getrennt", "App im Hintergrund")
     }
