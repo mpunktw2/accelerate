@@ -26,7 +26,7 @@ testable on the device.
   by 1 per story commit. The story number does not go into the version.
 
 ## Build and install
-- Versions (Story 38): AGP 9.5.1, Gradle 9.6.1 (wrapper), Kotlin 2.4.21, Compose BOM 2026.09.00,
+- Versions (Story 38): AGP 9.5.2, Gradle 9.6.1 (wrapper), Kotlin 2.4.21, Compose BOM 2026.09.00,
   compileSdk/targetSdk 37, minSdk 30. All versions are in `gradle/libs.versions.toml`.
 - Device: Galaxy S20 FE (SM-G780F, Android 13), serial `RF8NA2TFH2Y`, USB debugging.
 - JDK: the machine-wide `JAVA_HOME` points to Java 8 (desktop system) and must not be changed. Set it per
