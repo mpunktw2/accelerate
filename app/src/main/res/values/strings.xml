@@ -17,11 +17,13 @@
     <!-- Buttons -->
     <string name="button_start">Start</string>
     <string name="button_stop">Stopp</string>
-    <string name="button_start_pending">Start … (verbinde)</string>
     <string name="button_connect">Verbinden</string>
     <string name="button_disconnect">Trennen</string>
     <string name="button_calibrate">Kalibrieren</string>
     <string name="button_cancel">Abbrechen</string>
+    <!-- Story 50: content description of the share button and title of the share dialog -->
+    <string name="button_share">Messung teilen</string>
+    <string name="share_title">Messung teilen</string>
 
     <!-- Curve selection (Story 58, R11) -->
     <string name="curves_heading_acceleration">Beschleunigung</string>

@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
@@ -15,8 +17,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import at.wima.accelerate.ui.theme.AccelerateTheme
 
@@ -103,10 +107,16 @@ class MainActivity : ComponentActivity() {
             onResetView = viewModel::resetView,
             onSelectView = viewModel::selectView,
             onSelectRate = viewModel::selectRate,
+            onShare = viewModel::shareMeasurement,
         )
         setContent {
             AccelerateTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    // Story 50: the view model wrote the file; the share dialog needs an activity
+                    val shareRequest = viewModel.ui.shareRequest
+                    LaunchedEffect(shareRequest) {
+                        if (shareRequest != null) openShareDialog(shareRequest)
+                    }
                     SensorScreen(
                         ui = viewModel.ui,
                         recording = viewModel.recording,
@@ -116,6 +126,36 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    /** Opens the Android share dialog for the CSV file (Story 50, R1); the result goes back to the view model. */
+    private fun openShareDialog(request: ShareRequest) {
+        val uri = try {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", request.file)
+        } catch (e: IllegalArgumentException) {
+            viewModel.onShareFailed("uri detail=${e.message}", "Datei nicht freigegeben (${e.message})")
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = CSV_MIME_TYPE
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, request.subject)
+            putExtra(Intent.EXTRA_TEXT, "${request.subject}\nCSV im Anhang (Excel: Doppelklick)")
+            // The read permission must reach the chosen app through the chooser
+            clipData = ClipData.newRawUri(request.file.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val targets = packageManager.queryIntentActivities(send, 0).size
+        if (targets == 0) {
+            viewModel.onShareFailed("no_target", "keine App zum Teilen gefunden")
+            return
+        }
+        try {
+            startActivity(Intent.createChooser(send, getString(R.string.share_title)))
+            viewModel.onShareOpened(targets)
+        } catch (e: ActivityNotFoundException) {
+            viewModel.onShareFailed("no_activity detail=${e.message}", "keine App zum Teilen gefunden")
         }
     }
 
@@ -244,6 +284,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val LOG_TAG = "Accelerate"
+
+        /** MIME type of the shared measurement (Story 50); also declared in the manifest queries. */
+        const val CSV_MIME_TYPE = "text/csv"
 
         /** Process-wide: companion state lives as long as the app process. */
         private var startLogged = false

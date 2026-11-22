@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -91,6 +93,37 @@ fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean, modifier:
         ),
     ) { Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
+
+/**
+ * Story 50, R2: square share button next to Start/Stopp, 44 x 44 dp, styled like a normal action (white, 2 dp
+ * anthracite border; disabled grey without border). Content description "Messung teilen".
+ */
+@Composable
+fun ShareButton(onClick: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.size(SHARE_BUTTON_SIZE),
+        shape = ButtonShape,
+        contentPadding = PaddingValues(0.dp),
+        border = if (enabled) BorderStroke(2.dp, Anthracite) else null,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = SurfaceWhite,
+            contentColor = Anthracite,
+            disabledContainerColor = DisabledBackground,
+            disabledContentColor = DisabledText,
+        ),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_share),
+            contentDescription = stringResource(R.string.button_share),
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+/** Width and height of [ShareButton] (same height as Start). */
+val SHARE_BUTTON_SIZE = 44.dp
 
 /** Normal action: white, 2 dp anthracite border, semi-bold 14 sp, 40 dp high (addendum 1); disabled without border. */
 @Composable

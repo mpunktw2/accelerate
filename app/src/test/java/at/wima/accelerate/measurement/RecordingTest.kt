@@ -12,7 +12,7 @@ class RecordingTest {
 
     private fun rec(arrivalsMs: List<Long>, value: (Int) -> Double = { 0.0 }): Recording {
         val r = Recording()
-        arrivalsMs.forEachIndexed { i, a -> r.add(t0 + a * ms, Sample(0L, value(i), 0.0, 1.0)) }
+        arrivalsMs.forEachIndexed { i, a -> r.add(reading(t0 + a * ms), Sample(0L, value(i), 0.0, 1.0)) }
         return r
     }
 
@@ -85,8 +85,8 @@ class RecordingTest {
     fun barbellRecordingHoldsVerticalAndHorizontal() {
         val r = Recording(View.BARBELL.curves)
         assertEquals(listOf(Curve.AV, Curve.AH), r.curves)
-        r.add(0L, doubleArrayOf(0.5, 0.1))
-        r.add(100_000_000L, doubleArrayOf(-0.3, 0.4))
+        r.add(reading(0L), doubleArrayOf(0.5, 0.1))
+        r.add(reading(100_000_000L), doubleArrayOf(-0.3, 0.4))
         assertEquals(-0.3, r.value(Curve.AV, 1), 1e-12)
         assertEquals(0.4, r.value(Curve.AH, 1), 1e-12)
         assertEquals(-0.3, r.min(Curve.AV)!!, 1e-12)
@@ -108,16 +108,66 @@ class RecordingTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun wrongNumberOfValuesIsRefused() {
-        Recording(View.BARBELL.curves).add(0L, doubleArrayOf(1.0))
+        Recording(View.BARBELL.curves).add(reading(0L), doubleArrayOf(1.0))
     }
 
     @Test
     fun rateAndDurationAt50And200Hz() {
         for ((hz, stepNanos) in listOf(50 to 20_000_000L, 200 to 5_000_000L)) {
             val r = Recording()
-            for (i in 0 until hz * 10) r.add(i * stepNanos, Sample(i * stepNanos, 0.0, 0.0, 1.0))
+            for (i in 0 until hz * 10) r.add(reading(i * stepNanos), Sample(i * stepNanos, 0.0, 0.0, 1.0))
             assertEquals(hz.toDouble(), r.rateHz()!!, 1e-6)
             assertEquals((hz * 10 - 1).toDouble() / hz, r.durationS()!!, 1e-9)
         }
+    }
+
+    // ------------------------------------------------------------------ Story 50: raw values
+
+    @Test
+    fun rawValuesKeepOrderAndBelongToTheirCurveValues() {
+        val r = Recording(View.BARBELL.curves)
+        for (i in 0 until 5) {
+            val v = i.toDouble()
+            r.add(
+                reading(i * 20 * ms, 0.1 * v, -0.2 * v, 1.0 + v, 1.5 * v, -2.5 * v, 3.5 * v, 10.0 + v, -20.0 - v, 179.5 - v),
+                doubleArrayOf(v, 10 * v),
+            )
+        }
+        assertEquals(5, r.size)
+        for (i in 0 until 5) {
+            val v = i.toDouble()
+            val expected = listOf(0.1 * v, -0.2 * v, 1.0 + v, 1.5 * v, -2.5 * v, 3.5 * v, 10.0 + v, -20.0 - v, 179.5 - v)
+            for (k in 0 until Recording.RAW_COUNT) assertEquals("i=$i k=$k", expected[k], r.raw(i, k), 1e-4)
+            assertEquals(v, r.value(Curve.AV, i), 1e-12)
+            assertEquals(10 * v, r.value(Curve.AH, i), 1e-12)
+            assertEquals(i * 20 * ms, r.arrivalNanos(i))
+        }
+    }
+
+    @Test
+    fun defaultRecordingKeepsRawAccelerationNotTheShownOne() {
+        val r = Recording()
+        // shown = calibrated (here: different numbers), raw stays as the sensor sent it
+        r.add(reading(0L, ax = 0.5, ay = 0.0, az = 1.0), Sample(0L, 0.0, 0.0, 0.1))
+        assertEquals(0.5, r.raw(0, 0), 1e-6)
+        assertEquals(1.0, r.raw(0, 2), 1e-6)
+        assertEquals(0.0, r.value(Curve.AX, 0), 1e-12)
+        assertEquals(0.1, r.value(Curve.AZ, 0), 1e-12)
+    }
+
+    @Test
+    fun rawValuesSurviveGrowing() {
+        val n = Recording.INITIAL_CAPACITY * 2 + 3
+        val r = Recording(View.BARBELL.curves)
+        for (i in 0 until n) r.add(reading(i * ms, yaw = (i % 360).toDouble()), doubleArrayOf(0.0, 0.0))
+        assertEquals(n, r.size)
+        for (i in listOf(0, Recording.INITIAL_CAPACITY - 1, Recording.INITIAL_CAPACITY, n - 1)) {
+            assertEquals((i % 360).toDouble(), r.raw(i, 8), 1e-4)
+        }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rawIndexOutsideIsRefused() {
+        rec(listOf(0L)).raw(0, Recording.RAW_COUNT)
     }
 }

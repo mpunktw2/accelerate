@@ -3,6 +3,7 @@ package at.wima.accelerate.measurement
 import androidx.annotation.StringRes
 import at.wima.accelerate.R
 import at.wima.accelerate.sensor.Sample
+import at.wima.accelerate.sensor.SensorReading
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -26,24 +27,31 @@ val View.curves: List<Curve>
 /**
  * Samples of one measurement (start to stop) for the [curves] of one view; Default values are already transformed
  * with the active calibration. Time of sample i is i / rate; the rate comes from the arrival times over the whole
- * measurement (Story 40: no losses, but arrival times jitter and come bundled). Pure Kotlin.
+ * measurement (Story 40: no losses, but arrival times jitter and come bundled). Story 50: each sample also keeps the
+ * nine raw sensor values ([RAW_COUNT], not calibrated) for the CSV export; float is enough for the sensor resolution.
+ * Pure Kotlin.
  */
 class Recording(val curves: List<Curve> = View.DEFAULT.curves) {
     private var data = Array(curves.size) { DoubleArray(INITIAL_CAPACITY) }
     private var arrival = LongArray(INITIAL_CAPACITY)
+    private var raw = FloatArray(INITIAL_CAPACITY * RAW_COUNT)
     private val min = DoubleArray(curves.size) { Double.POSITIVE_INFINITY }
     private val max = DoubleArray(curves.size) { Double.NEGATIVE_INFINITY }
 
     var size = 0
         private set
 
-    /** Default view: ax, ay, az and aRes = √(ax² + ay² + az²) of [s]. */
-    fun add(arrivalNanos: Long, s: Sample) {
-        add(arrivalNanos, doubleArrayOf(s.ax, s.ay, s.az, sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az)))
+    /** Default view: ax, ay, az and aRes = √(ax² + ay² + az²) of [shown] (calibrated or raw, as displayed). */
+    fun add(reading: SensorReading, shown: Sample) {
+        val aRes = sqrt(shown.ax * shown.ax + shown.ay * shown.ay + shown.az * shown.az)
+        add(reading, doubleArrayOf(shown.ax, shown.ay, shown.az, aRes))
     }
 
-    /** One value per curve of this recording, in the order of [curves]. */
-    fun add(arrivalNanos: Long, values: DoubleArray) {
+    /**
+     * One value per curve of this recording, in the order of [curves]; arrival time and raw values come from
+     * [reading].
+     */
+    fun add(reading: SensorReading, values: DoubleArray) {
         require(values.size == curves.size) { "expected ${curves.size} values for $curves, got ${values.size}" }
         if (size == arrival.size) grow()
         for (k in curves.indices) {
@@ -52,8 +60,25 @@ class Recording(val curves: List<Curve> = View.DEFAULT.curves) {
             if (v < min[k]) min[k] = v
             if (v > max[k]) max[k] = v
         }
-        arrival[size] = arrivalNanos
+        arrival[size] = reading.sample.timestampNanos
+        val base = size * RAW_COUNT
+        val s = reading.sample
+        raw[base] = s.ax.toFloat()
+        raw[base + 1] = s.ay.toFloat()
+        raw[base + 2] = s.az.toFloat()
+        raw[base + 3] = reading.wx.toFloat()
+        raw[base + 4] = reading.wy.toFloat()
+        raw[base + 5] = reading.wz.toFloat()
+        raw[base + 6] = reading.roll.toFloat()
+        raw[base + 7] = reading.pitch.toFloat()
+        raw[base + 8] = reading.yaw.toFloat()
         size++
+    }
+
+    /** Raw value [k] of sample [i]: 0..2 ax, ay, az (g), 3..5 wx, wy, wz (°/s), 6..8 roll, pitch, yaw (°). */
+    fun raw(i: Int, k: Int): Double {
+        require(k in 0 until RAW_COUNT) { "raw index $k outside 0..${RAW_COUNT - 1}" }
+        return raw[i * RAW_COUNT + k].toDouble()
     }
 
     fun value(curve: Curve, i: Int): Double = data[index(curve)][i]
@@ -101,9 +126,13 @@ class Recording(val curves: List<Curve> = View.DEFAULT.curves) {
         val n = arrival.size * 2
         data = Array(curves.size) { data[it].copyOf(n) }
         arrival = arrival.copyOf(n)
+        raw = raw.copyOf(n * RAW_COUNT)
     }
 
     companion object {
         const val INITIAL_CAPACITY = 1024
+
+        /** Raw values per sample: ax, ay, az, wx, wy, wz, roll, pitch, yaw. */
+        const val RAW_COUNT = 9
     }
 }

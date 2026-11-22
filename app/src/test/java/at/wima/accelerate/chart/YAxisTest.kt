@@ -2,6 +2,7 @@ package at.wima.accelerate.chart
 
 import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.Recording
+import at.wima.accelerate.measurement.reading
 import at.wima.accelerate.sensor.Sample
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,7 +15,7 @@ class YAxisTest {
 
     private fun rec(vararg ax: Double): Recording {
         val r = Recording()
-        ax.forEachIndexed { i, v -> r.add(i * 100_000_000L, Sample(0L, v, 0.0, 0.0)) }
+        ax.forEachIndexed { i, v -> r.add(reading(i * 100_000_000L), Sample(0L, v, 0.0, 0.0)) }
         return r
     }
 
@@ -67,7 +68,7 @@ class YAxisTest {
         val r = rec(0.0, 3.0)
         y.recompute(r, setOf(Curve.AX)) // at stop
         val fixed = y.range
-        r.add(1_000_000_000L, Sample(0L, 10.0, 0.0, 0.0)) // nothing calls grow after stop
+        r.add(reading(1_000_000_000L), Sample(0L, 10.0, 0.0, 0.0)) // nothing calls grow after stop
         assertEquals(fixed, y.range)
         y.recompute(r, setOf(Curve.AX)) // toggle after stop
         assertEquals(11.0, y.range.max, eps)

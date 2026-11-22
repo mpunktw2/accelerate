@@ -22,6 +22,8 @@ import at.wima.accelerate.chart.YAxis
 import at.wima.accelerate.chart.YRange
 import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.CurveVisibility
+import at.wima.accelerate.measurement.CsvExport
+import at.wima.accelerate.measurement.ExportInfo
 import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.View
 import at.wima.accelerate.measurement.curves
@@ -41,8 +43,15 @@ import at.wima.accelerate.sensor.Wt901Parser
 import at.wima.accelerate.sensor.formatStatsLine
 import java.time.Instant
 import java.time.ZoneId
+import java.io.BufferedWriter
+import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStreamWriter
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 enum class Phase { IDLE, CONNECTING, CONNECTED }
 
@@ -78,7 +87,16 @@ data class UiState(
     val rateState: RateState = RateState.NotConnected,
     /** A rate change is being written while connected. */
     val rateChangeRunning: Boolean = false,
+    /** Story 50: a stopped measurement with a rate (>= 2 samples) can be shared. */
+    val shareAvailable: Boolean = false,
+    /** The CSV file is being written in the background. */
+    val shareRunning: Boolean = false,
+    /** File ready: the activity opens the share dialog and reports back ([SensorViewModel.onShareOpened]). */
+    val shareRequest: ShareRequest? = null,
 )
+
+/** A written CSV file to share; [subject] goes into the share intent. */
+data class ShareRequest(val file: File, val subject: String)
 
 /** State of the selected rate in the sensor (Story 47, R6). */
 sealed class RateState {
@@ -133,6 +151,15 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     /** Samples of the current or last measurement (calibrated as shown); null before the first start. */
     var recording: Recording? = null
         private set
+
+    /** Head values of [recording] for the CSV export, fixed at start (end text at stop), Story 50. */
+    private var exportInfo: ExportInfo? = null
+
+    /** Bandwidth register 0x1F as read when the current connection was set up; null when not read. */
+    private var bandwidthRegister: Int? = null
+
+    /** Writes the CSV file off the main thread (Story 50). */
+    private val shareExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val yAxis = YAxis()
     private var startPending = false
 
@@ -268,7 +295,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         setStatus(Phase.CONNECTING, status)
     }
 
-    override fun onConnected(rate: RateResult) {
+    override fun onConnected(rate: RateResult, bandwidthRegister: Int?) {
+        this.bandwidthRegister = bandwidthRegister
         applyRateResult(rate)
         val now = SystemClock.elapsedRealtimeNanos()
         stats = SampleStatistics(now)
@@ -503,6 +531,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             return
         }
         recording = Recording(ui.view.curves)
+        exportInfo = newExportInfo()
         yAxis.reset()
         val calibrated = when {
             ui.view != View.DEFAULT -> "not_used"
@@ -513,6 +542,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         DrawTiming.reset()
         ui = ui.copy(
             measuring = true,
+            shareAvailable = false,
             message = null,
             viewport = TimeViewport.live(null),
             yRange = yAxis.range,
@@ -541,6 +571,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             "disconnect" -> " (getrennt)"
             else -> ""
         }
+        exportInfo = exportInfo?.copy(endText = endText(reason))
         val message = when {
             n == 0 -> {
                 recording = null
@@ -556,6 +587,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         logDefaultY()
         ui = ui.copy(
             measuring = false,
+            shareAvailable = recording != null && rate != null,
             message = message,
             viewport = TimeViewport.full(duration ?: 0.0),
             yRange = yAxis.range,
@@ -569,10 +601,10 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val rec = recording ?: return
         val raw = reading.sample
         when (ui.view) {
-            View.DEFAULT -> rec.add(raw.timestampNanos, calibration?.apply(raw) ?: raw)
+            View.DEFAULT -> rec.add(reading, calibration?.apply(raw) ?: raw)
             View.BARBELL -> {
                 val (vertical, horizontal) = Attitude.of(reading)
-                rec.add(raw.timestampNanos, doubleArrayOf(vertical, horizontal))
+                rec.add(reading, doubleArrayOf(vertical, horizontal))
             }
             View.RAW -> Unit // no measurement in this view (start is refused)
         }
@@ -668,6 +700,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         }
         val discarded = recording != null
         recording = null
+        exportInfo = null
         yAxis.reset()
         val saved = viewStore.save(view)
         Log.i(
@@ -676,6 +709,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         )
         ui = ui.copy(
             view = view,
+            shareAvailable = false,
             message = if (saved) {
                 null
             } else {
@@ -842,6 +876,148 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         }
     }
 
+    // ------------------------------------------------------------------ share (Story 50)
+
+    /** Head values fixed at the start: wall-clock time, profile, rate, calibration (Default), bandwidth. */
+    private fun newExportInfo(): ExportInfo {
+        val app = getApplication<Application>()
+        val view = ui.view
+        return ExportInfo(
+            appVersion = "Accelerate ${versionLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILD_TYPE)}",
+            start = ZonedDateTime.now(),
+            view = view,
+            profileName = app.getString(view.label),
+            rateHz = ui.rate.hz,
+            rateText = rateTextDe(),
+            sensorAddress = Wt901BleClient.SENSOR_ADDRESS,
+            bandwidthRegister = bandwidthRegister,
+            calibration = if (view == View.DEFAULT) calibration else null,
+            curveLabels = view.curves.map { app.getString(it.buttonLabel) },
+            endText = "läuft",
+        )
+    }
+
+    /** "Rate gewählt" as in "Rohwerte" (Story 47, R6). */
+    private fun rateTextDe(): String {
+        val app = getApplication<Application>()
+        val hz = ui.rate.hz
+        return when (val s = ui.rateState) {
+            RateState.NotConnected, RateState.Confirmed -> app.getString(R.string.rate_hz, hz)
+            RateState.Pending -> app.getString(R.string.rate_pending, hz)
+            RateState.NotConfirmed -> app.getString(R.string.rate_not_confirmed, hz)
+            is RateState.NotTaken -> {
+                val sensor = SampleRate.fromRegister(s.sensorRegister)?.let { app.getString(R.string.rate_hz, it.hz) }
+                    ?: app.getString(R.string.rate_register, s.sensorRegister)
+                app.getString(R.string.rate_not_taken, hz, sensor)
+            }
+        }
+    }
+
+    /** How the measurement ended, for the CSV head; same wording as the stop message. */
+    private fun endText(reason: String): String = when (reason) {
+        "user" -> "Stopp"
+        "lost" -> "Verbindung verloren"
+        "bt_off" -> "Bluetooth ausgeschaltet"
+        "background" -> "App im Hintergrund"
+        "disconnect" -> "getrennt"
+        else -> reason
+    }
+
+    /** "Teilen" tapped: writes the CSV of the last stopped measurement in the background, then asks for the dialog. */
+    fun shareMeasurement() {
+        val rec = recording
+        val info = exportInfo
+        val reason = when {
+            ui.measuring -> "measuring"
+            ui.shareRunning -> "share_running"
+            ui.shareRequest != null -> "dialog_pending"
+            rec == null || info == null -> "no_measurement"
+            rec.rateHz() == null -> "fewer_than_2_samples"
+            else -> null
+        }
+        if (reason != null || rec == null || info == null) {
+            Log.i(LOG_TAG, "SHARE ignored reason=$reason")
+            return
+        }
+        val dir = File(getApplication<Application>().cacheDir, SHARE_DIR)
+        val name = CsvExport.fileName(info)
+        Log.i(LOG_TAG, "SHARE start view=${info.view.key} n=${rec.size} file=$name")
+        ui = ui.copy(shareRunning = true, message = null)
+        // The stopped recording is not changed any more (a new start creates a new one), so the thread may read it
+        shareExecutor.execute {
+            val result = writeShareFile(dir, name, info, rec)
+            handler.post { onShareFileWritten(result, info, rec.size) }
+        }
+    }
+
+    private sealed class WriteResult {
+        abstract val log: List<String>
+
+        class Ok(val file: File, val lines: Int, val nonFinite: Int, val ms: Long, override val log: List<String>) :
+            WriteResult()
+
+        class Failed(val detail: String, override val log: List<String>) : WriteResult()
+    }
+
+    /** Background thread: empty the share folder, write the file. No UI state and no logging here. */
+    private fun writeShareFile(dir: File, name: String, info: ExportInfo, rec: Recording): WriteResult {
+        val log = ArrayList<String>()
+        val t0 = SystemClock.elapsedRealtime()
+        return try {
+            if (!dir.isDirectory && !dir.mkdirs()) return WriteResult.Failed("folder not created: ${dir.path}", log)
+            for (old in dir.listFiles().orEmpty()) {
+                val deleted = old.delete()
+                log += "SHARE cleanup ${old.name} deleted=$deleted"
+            }
+            val file = File(dir, name)
+            val csv = BufferedWriter(OutputStreamWriter(FileOutputStream(file), Charsets.UTF_8), WRITE_BUFFER)
+                .use { CsvExport.write(it, info, rec) }
+            WriteResult.Ok(file, csv.lines, csv.nonFinite, SystemClock.elapsedRealtime() - t0, log)
+        } catch (e: Exception) {
+            WriteResult.Failed("${e.javaClass.simpleName}: ${e.message}", log)
+        }
+    }
+
+    private fun onShareFileWritten(result: WriteResult, info: ExportInfo, samples: Int) {
+        for (line in result.log) Log.i(LOG_TAG, line)
+        when (result) {
+            is WriteResult.Ok -> {
+                Log.i(
+                    LOG_TAG,
+                    "SHARE file name=${result.file.name} rows=${result.lines} bytes=${result.file.length()} " +
+                        "ms=${result.ms} non_finite=${result.nonFinite}",
+                )
+                ui = ui.copy(
+                    shareRunning = false,
+                    shareRequest = ShareRequest(result.file, CsvExport.subject(info, samples)),
+                )
+            }
+            is WriteResult.Failed -> {
+                Log.i(LOG_TAG, "SHARE failed reason=write detail=${result.detail}")
+                ui = ui.copy(
+                    shareRunning = false,
+                    message = UiMessage.error(
+                        "Teilen nicht möglich – Datei konnte nicht geschrieben werden (${result.detail})",
+                    ),
+                )
+                logMessage(ui.message)
+            }
+        }
+    }
+
+    /** The activity opened the share dialog with [targets] apps to choose from. */
+    fun onShareOpened(targets: Int) {
+        Log.i(LOG_TAG, "SHARE chooser opened targets=$targets")
+        ui = ui.copy(shareRequest = null)
+    }
+
+    /** The activity could not open the share dialog; [reasonKey] for the log, [textDe] for the message. */
+    fun onShareFailed(reasonKey: String, textDe: String) {
+        Log.i(LOG_TAG, "SHARE failed reason=$reasonKey")
+        ui = ui.copy(shareRequest = null, message = UiMessage.error("Teilen nicht möglich – $textDe"))
+        logMessage(ui.message)
+    }
+
     /** Story 58: the message line shows one line (cut with "…"); the full text goes to the log. */
     private fun logMessage(message: UiMessage?) {
         if (message != null) Log.i(LOG_TAG, "message: ${message.logText}")
@@ -849,6 +1025,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
 
     override fun onCleared() {
         handler.removeCallbacks(tick)
+        shareExecutor.shutdownNow()
         abortCalibration("viewmodel_cleared")
         client.closeNow("viewmodel cleared")
         getApplication<Application>().unregisterReceiver(bluetoothStateReceiver)
@@ -871,5 +1048,9 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         const val STATS_LOG_INTERVAL_NANOS = 10_000_000_000L
         const val MAX_REJECTED_LOGGED = 20
         const val LAST_CURVE_TEXT = "Mindestens eine Kurve muss sichtbar sein"
+
+        /** Folder in the app cache for shared files (res/xml/file_paths.xml); emptied before each share. */
+        const val SHARE_DIR = "share"
+        const val WRITE_BUFFER = 64 * 1024
     }
 }

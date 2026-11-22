@@ -39,8 +39,11 @@ class Wt901BleClient(
         /** Setup step changed (scanning or connecting). */
         fun onSetupStep(step: SetupStep)
 
-        /** Notifications are enabled and the rate was set (or not, see [rate]); data flows from now on. */
-        fun onConnected(rate: RateResult)
+        /**
+         * Notifications are enabled and the rate was set (or not, see [rate]); data flows from now on.
+         * [bandwidthRegister] is register 0x1F as read during the setup, null when it was not read (Story 50).
+         */
+        fun onConnected(rate: RateResult, bandwidthRegister: Int?)
 
         /** Result of [changeRate] while connected. */
         fun onRateChanged(result: RateResult)
@@ -484,7 +487,7 @@ class Wt901BleClient(
         listener.onSetupStep(SetupStep.CONFIGURING)
         log("setting rate ${connectRate.hz} Hz (register ${RateSetup.hex(connectRate.register)}, unlock=${RateSetup.RATE_UNLOCK}, save=${RateSetup.RATE_SAVE})")
         if (writeCharacteristic == null) {
-            finishConfiguring(noWriteAccess(connectRate))
+            finishConfiguring(noWriteAccess(connectRate), null)
             return
         }
         val setup = RateSetup(connectRate, onConnect = true)
@@ -519,7 +522,11 @@ class Wt901BleClient(
             is RateSetup.Action.Finished -> {
                 rateSetup = null
                 pendingSend = null
-                if (state == State.CONFIGURING) finishConfiguring(action.result) else reportRateChange(action.result)
+                if (state == State.CONFIGURING) {
+                    finishConfiguring(action.result, setup.bandwidth)
+                } else {
+                    reportRateChange(action.result)
+                }
             }
         }
     }
@@ -566,14 +573,15 @@ class Wt901BleClient(
         execute(setup, setup.onTimeout())
     }
 
-    private fun finishConfiguring(result: RateResult) {
+    private fun finishConfiguring(result: RateResult, bandwidthRegister: Int?) {
         handler.removeCallbacks(configTimeout)
         if (notificationsBeforeSetupComplete > 0) {
             log("$notificationsBeforeSetupComplete notifications arrived before setup was complete and were not evaluated")
         }
         log("rate result ${describe(result)} ${since()}")
+        if (bandwidthRegister == null) log("bandwidth not read")
         state = State.CONNECTED
-        listener.onConnected(result)
+        listener.onConnected(result, bandwidthRegister)
     }
 
     private fun reportRateChange(result: RateResult) {

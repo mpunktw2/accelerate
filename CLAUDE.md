@@ -56,6 +56,8 @@ testable on the device.
 - Also allowed on the test devices only: simulated input (`adb shell input tap/swipe/text/keyevent`), but only to
   operate and check `at.wima.accelerate` while the app is in the foreground. Not: other apps, system settings,
   notifications, quick settings. If an input lands outside the app, stop immediately and report it.
+- Exception (S20 and Tab A only, Story 50): a system dialog that the app itself opened (e.g. the share dialog) may be
+  closed with `adb shell input keyevent BACK`. Nothing else in such a dialog (no target, no scrolling).
 - Not allowed: other apps, files on `/sdcard`, permanent changes to system settings (temporary ones like
   Bluetooth off for a test must be restored).
 - Any other device (e.g. Heli's phone) is private: only in manual mode, only `adb install` of the app, no logcat,

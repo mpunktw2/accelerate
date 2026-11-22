@@ -68,6 +68,7 @@ import at.wima.accelerate.ui.PrimaryButton
 import at.wima.accelerate.ui.ProfileButton
 import at.wima.accelerate.ui.InfoTooltip
 import at.wima.accelerate.ui.SecondaryButton
+import at.wima.accelerate.ui.ShareButton
 import at.wima.accelerate.ui.StatusBlock
 import at.wima.accelerate.ui.theme.Anthracite
 import at.wima.accelerate.ui.theme.Divider
@@ -128,6 +129,7 @@ class ScreenActions(
     val onResetView: () -> Unit,
     val onSelectView: (View) -> Unit,
     val onSelectRate: (SampleRate) -> Unit,
+    val onShare: () -> Unit,
 )
 
 /** Landscape layout: chart (large) on the left, narrow bar with status and buttons on the right. */
@@ -312,17 +314,20 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
     }
 
     if (ui.view != View.RAW) {
-        val startText = when {
-            ui.measuring -> R.string.button_stop
-            ui.startPending -> R.string.button_start_pending
-            else -> R.string.button_start
+        // Story 50, F2: always "Start" / "Stopp"; while the start waits for the connection the status above shows it
+        val startText = if (ui.measuring) R.string.button_stop else R.string.button_start
+        Row(modifier = full, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            PrimaryButton(
+                stringResource(startText),
+                actions.onStartStop,
+                enabled = !ui.calibrationRunning && !ui.startPending,
+                modifier = Modifier.weight(1f),
+            )
+            ShareButton(
+                onClick = actions.onShare,
+                enabled = ui.shareAvailable && !ui.measuring && !ui.shareRunning && ui.shareRequest == null,
+            )
         }
-        PrimaryButton(
-            stringResource(startText),
-            actions.onStartStop,
-            enabled = !ui.calibrationRunning && !ui.startPending,
-            modifier = full,
-        )
     }
     // Addendum 1: in Default and Hanteltraining no button while connected; "Rohwerte" as before
     if (ui.view == View.RAW || ui.phase != Phase.CONNECTED) {

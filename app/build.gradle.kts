@@ -30,8 +30,8 @@ android {
         minSdk = 30
         targetSdk = 37
         // versionCode = N, consecutive per story commit
-        versionCode = 52
-        versionName = "52"
+        versionCode = 53
+        versionName = "53"
     }
 
     signingConfigs {
@@ -90,5 +90,6 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core)
     testImplementation(libs.junit)
 }
