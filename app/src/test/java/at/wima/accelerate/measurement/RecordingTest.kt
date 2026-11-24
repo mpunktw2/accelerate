@@ -3,6 +3,8 @@ package at.wima.accelerate.measurement
 import at.wima.accelerate.sensor.Sample
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class RecordingTest {
@@ -104,6 +106,20 @@ class RecordingTest {
     fun curveOfAnotherViewIsRefused() {
         val r = rec(listOf(0L, 100L))
         r.value(Curve.AV, 0)
+    }
+
+    @Test
+    fun valueOutsideSizeIsRefused() {
+        // 2 samples, capacity INITIAL_CAPACITY: index 2 lies inside the array but outside the measurement
+        val r = rec(listOf(0L, 100L))
+        for (i in listOf(r.size, -1)) {
+            try {
+                r.value(Curve.AX, i)
+                fail("index $i was accepted")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message, e.message!!.contains("index $i") && e.message!!.contains("size 2"))
+            }
+        }
     }
 
     @Test(expected = IllegalArgumentException::class)

@@ -37,7 +37,8 @@ object Decimator {
         val times = ArrayList<Double>(2 * widthPx + 2)
         val values = ArrayList<Double>(2 * widthPx + 2)
         val span = end - start
-        var column = -1
+        // No real column has this value (columns are -1..widthPx), so the first sample always starts a new column
+        var column = Int.MIN_VALUE
         var minI = -1
         var maxI = -1
         fun flush() {

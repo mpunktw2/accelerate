@@ -81,7 +81,11 @@ class Recording(val curves: List<Curve> = View.DEFAULT.curves) {
         return raw[i * RAW_COUNT + k].toDouble()
     }
 
-    fun value(curve: Curve, i: Int): Double = data[index(curve)][i]
+    /** Value of [curve] at sample [i]; an index outside 0 until [size] is a programming error. */
+    fun value(curve: Curve, i: Int): Double {
+        require(i in 0 until size) { "sample index $i outside 0..${size - 1} (size $size)" }
+        return data[index(curve)][i]
+    }
 
     /** Smallest value of [curve] so far; null without samples. */
     fun min(curve: Curve): Double? = if (size == 0) null else min[index(curve)]
