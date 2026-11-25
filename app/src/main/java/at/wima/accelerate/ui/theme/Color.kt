@@ -25,12 +25,11 @@ val ChartGrid = Color(0xFFEFE6E0)
 val ChartZeroLine = Color(0xFFA39185)
 val ChartLabel = Color(0xFF52606D)
 
-/** Curve colours (fixed, used nowhere else): X and XY orange, Y green, Z blue, XYZ anthracite. */
+/** Curve colours (fixed, used nowhere else): X orange, Y green, Z blue, XYZ anthracite; v (Hanteltraining) blue. */
 fun Curve.color(): Color = when (this) {
     Curve.AX -> Color(0xFFC2410C)
     Curve.AY -> Color(0xFF2B8A3E)
     Curve.AZ -> Color(0xFF1D4ED8)
     Curve.ARES -> Color(0xFF1F2933)
-    Curve.AV -> Color(0xFF1D4ED8)
-    Curve.AH -> Color(0xFFC2410C)
+    Curve.V -> Color(0xFF1D4ED8)
 }

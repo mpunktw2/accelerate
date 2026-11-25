@@ -134,7 +134,7 @@ class ScreenActions(
 
 /** Landscape layout: chart (large) on the left, narrow bar with status and buttons on the right. */
 @Composable
-fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, variant: String, actions: ScreenActions) {
+fun SensorScreen(ui: UiState, recording: Recording?, versionLabel: String, actions: ScreenActions) {
     // Keep the screen on while connecting or connected
     val view = LocalView.current
     val keepOn = ui.phase != Phase.IDLE
@@ -151,7 +151,7 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, varian
                 .fillMaxHeight(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Header(ui, versionName, variant, actions)
+                Header(ui, versionLabel, actions)
                 when (ui.view) {
                     View.DEFAULT, View.BARBELL -> AccelChart(
                         recording = recording,
@@ -159,7 +159,9 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, varian
                         visible = ui.visible,
                         viewport = ui.viewport,
                         yRange = ui.yRange,
-                        yTitle = stringResource(R.string.axis_acceleration),
+                        yTitle = stringResource(
+                            if (ui.view == View.BARBELL) R.string.axis_velocity else R.string.axis_acceleration,
+                        ),
                         xTitle = stringResource(R.string.axis_time),
                         gesturesEnabled = !ui.measuring && recording?.durationS() != null,
                         onZoom = actions.onZoom,
@@ -196,7 +198,7 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionName: String, varian
 
 /** Header (all views): profile button, message line (one line, "…"), logo (tooltip with name and version). */
 @Composable
-private fun Header(ui: UiState, versionName: String, variant: String, actions: ScreenActions) {
+private fun Header(ui: UiState, versionLabel: String, actions: ScreenActions) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -214,7 +216,7 @@ private fun Header(ui: UiState, versionName: String, variant: String, actions: S
             modifier = Modifier.weight(1f),
         )
         Spacer(modifier = Modifier.width(8.dp))
-        val about = stringResource(R.string.about_app, versionName, variant)
+        val about = stringResource(R.string.about_app, versionLabel)
         InfoTooltip(text = about) {
             Image(
                 painter = painterResource(R.drawable.ic_logo_small),
@@ -350,17 +352,23 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
     if (curves.isEmpty()) return
     // Flexible space: the toggles sit at the bottom of the bar
     Spacer(modifier = Modifier.weight(1f))
-    CurvesHeading(stringResource(R.string.curves_heading_acceleration))
-    // Addendum 1: Default in two rows (X Y Z, then XYZ over the full width); Hanteltraining one row (Z XY)
+    CurvesHeading(
+        stringResource(
+            if (ui.view == View.BARBELL) R.string.curves_heading_velocity else R.string.curves_heading_acceleration,
+        ),
+    )
+    // Addendum 1: Default in two rows (X Y Z, then XYZ over the full width); Hanteltraining one row (Z)
     val rows = if (ui.view == View.DEFAULT) listOf(curves.filter { it != Curve.ARES }, listOf(Curve.ARES)) else listOf(curves)
+    // Story 51: the only curve of a view is always shown; its button is fixed (checked, no reaction)
+    val fixed = curves.size == 1
     for (row in rows) {
         Row(modifier = full, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             for (curve in row) {
                 CurveToggle(
                     label = stringResource(curve.buttonLabel),
                     color = curve.color(),
-                    checked = curve in ui.visible,
-                    onToggle = { actions.onToggleCurve(curve) },
+                    checked = fixed || curve in ui.visible,
+                    onToggle = if (fixed) null else ({ actions.onToggleCurve(curve) }),
                     modifier = Modifier.weight(1f),
                 )
             }

@@ -28,11 +28,8 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var viewModel: SensorViewModel
 
-    /** "51 (Rel)" or "51 (Dev)" for the start log. */
+    /** "56" (release) or "56 (Dev)" for the start log and the logo tooltip. */
     private val appVersion = versionLabel(BuildConfig.VERSION_NAME, BuildConfig.BUILD_TYPE)
-
-    /** "Rel" or "Dev", shown in the header pill and the logo tooltip (Story 58). */
-    private val variant = versionVariant(BuildConfig.BUILD_TYPE)
 
     /** What started the connection checks; decides how far the checks go (system dialogs only on a tap). */
     private enum class Trigger { CONNECT, START, AUTO }
@@ -120,8 +117,7 @@ class MainActivity : ComponentActivity() {
                     SensorScreen(
                         ui = viewModel.ui,
                         recording = viewModel.recording,
-                        versionName = BuildConfig.VERSION_NAME,
-                        variant = variant,
+                        versionLabel = appVersion,
                         actions = actions,
                     )
                 }

@@ -1,6 +1,5 @@
 package at.wima.accelerate.measurement
 
-import at.wima.accelerate.sensor.Attitude
 import at.wima.accelerate.sensor.AxisCalibration
 import at.wima.accelerate.sensor.Vec3
 import java.time.Instant
@@ -132,18 +131,16 @@ object CsvExport {
                     head("Kalibrierung Z'", vec(c.zAxis))
                 }
             }
-            else -> {
+            View.BARBELL -> {
                 head("Kalibrierung", "nicht verwendet")
-                head(
-                    "Lageformel",
-                    "u aus Roll/Pitch (Z-Y-X), a_v = a·u − G, a_h = |a − (a·u)·u|, G = ${fixed(Attitude.G, 1)} g",
-                )
+                head("Geschwindigkeit", velocityText())
             }
+            View.RAW -> throw IllegalArgumentException("no measurement in view ${info.view.key}")
         }
         head("Ende", info.endText)
         line("")
         line(
-            (listOf("i", "t_s", "empfang_s") + RAW_COLUMNS + info.curveLabels.map { "${it}_g" })
+            (listOf("i", "t_s", "empfang_s") + RAW_COLUMNS + rec.curves.map { it.csvColumn })
                 .joinToString(SEP.toString()),
         )
 
@@ -170,6 +167,15 @@ object CsvExport {
             line(sb)
         }
         return CsvResult(lines, nonFinite)
+    }
+
+    /** Story 51: how v is computed, in one sentence (no [SEP] inside), numbers from [VelocityTracker]. */
+    private fun velocityText(): String {
+        val t = VelocityTracker
+        return "v senkrecht = Summe (a·u − g_Ruhe) · ${fixed(t.STANDARD_GRAVITY, 5)} m/s² · Δt mit Δt = 1/Rate gewählt, " +
+            "0 in jeder Ruhe und vor der ersten Ruhe, u aus Roll/Pitch (Z-Y-X), " +
+            "Ruhe = |w| < ${fixed(t.REST_GYRO_DPS, 0)} °/s und ||a| − 1 g| < ${fixed(t.REST_ACCEL_G, 2)} g " +
+            "für mindestens ${fixed(t.REST_MIN_S, 2)} s, g_Ruhe = Mittel von a·u über die letzte Ruhe"
     }
 
     private fun vec(v: Vec3): String = listOf(v.x, v.y, v.z).joinToString(SEP.toString()) {

@@ -28,7 +28,7 @@ import at.wima.accelerate.ui.theme.color
 import java.util.Locale
 
 /**
- * Line chart of a [Recording]: x = t [s] (index / rate), y = a [g]. Lines only, unsmoothed. White background
+ * Line chart of a [Recording]: x = t [s] (index / rate), y = a [g] or v [m/s] (Story 51). Lines only, unsmoothed. White background
  * (Story 58); axis titles [yTitle] and [xTitle] come from strings.xml.
  * Gestures (only when [gesturesEnabled]): pinch = zoom in time, one finger = pan in time, double tap = all.
  * [version] changes whenever the recording or the view changes, so the chart is redrawn.

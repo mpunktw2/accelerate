@@ -1,16 +1,27 @@
 {
   "permissions": {
     "deny": [
-      "Bash(*adb* pull*)",
       "Bash(*adb* push*)",
       "Bash(*adb* shell*rm *)",
       "Bash(*adb* shell*settings put*)",
       "Bash(*adb*reboot*)",
-      "PowerShell(*adb* pull*)",
       "PowerShell(*adb* push*)",
       "PowerShell(*adb* shell*rm *)",
       "PowerShell(*adb* shell*settings put*)",
       "PowerShell(*adb*reboot*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/adb_fetch_guard.py\" || exit 2"
+          }
+        ]
+      }
     ]
   }
 }

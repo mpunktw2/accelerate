@@ -26,7 +26,7 @@ class CsvExportTest {
         sensorAddress = "E3:17:5F:C3:71:CA",
         bandwidthRegister = 4,
         calibration = calibration,
-        curveLabels = if (view == View.BARBELL) listOf("Z", "XY") else listOf("X", "Y", "Z", "XYZ"),
+        curveLabels = if (view == View.BARBELL) listOf("Z") else listOf("X", "Y", "Z", "XYZ"),
         endText = "Stopp",
     )
 
@@ -37,7 +37,7 @@ class CsvExportTest {
             r.add(
                 reading(i * 20 * ms, ax = i / 100.0, ay = -0.02, az = 1.0, wx = 0.061, wy = -0.183, wz = 0.0,
                     roll = 1.329, pitch = -0.698, yaw = -126.211),
-                doubleArrayOf(-i / 1000.0, 0.25),
+                doubleArrayOf(-i / 1000.0),
             )
         }
         return r
@@ -82,13 +82,16 @@ class CsvExportTest {
                 "Sensor;E3:17:5F:C3:71:CA",
                 "Bandbreite (Register 0x1F);0x04",
                 "Kalibrierung;nicht verwendet",
-                "Lageformel;u aus Roll/Pitch (Z-Y-X), a_v = a·u − G, a_h = |a − (a·u)·u|, G = 1,0 g",
+                "Geschwindigkeit;v senkrecht = Summe (a·u − g_Ruhe) · 9,80665 m/s² · Δt mit Δt = 1/Rate gewählt, " +
+                    "0 in jeder Ruhe und vor der ersten Ruhe, u aus Roll/Pitch (Z-Y-X), " +
+                    "Ruhe = |w| < 100 °/s und ||a| − 1 g| < 0,10 g für mindestens 0,25 s, " +
+                    "g_Ruhe = Mittel von a·u über die letzte Ruhe",
                 "Ende;Stopp",
                 "",
-                "i;t_s;empfang_s;ax_g;ay_g;az_g;wx_dps;wy_dps;wz_dps;roll_deg;pitch_deg;yaw_deg;Z_g;XY_g",
-                "0;0,0000;0,0000;0,00000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;0,00000;0,25000",
-                "1;0,0200;0,0200;0,01000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;-0,00100;0,25000",
-                "2;0,0400;0,0400;0,02000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;-0,00200;0,25000",
+                "i;t_s;empfang_s;ax_g;ay_g;az_g;wx_dps;wy_dps;wz_dps;roll_deg;pitch_deg;yaw_deg;v_m/s",
+                "0;0,0000;0,0000;0,00000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;0,00000",
+                "1;0,0200;0,0200;0,01000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;-0,00100",
+                "2;0,0400;0,0400;0,02000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;-0,00200",
             ),
             lines,
         )
@@ -111,7 +114,7 @@ class CsvExportTest {
         assertEquals("Ende;Stopp", lines[13])
         assertEquals("", lines[14])
         assertTrue(lines[15].endsWith(";yaw_deg;X_g;Y_g;Z_g;XYZ_g"))
-        assertTrue(lines.none { it.startsWith("Lageformel") })
+        assertTrue(lines.none { it.startsWith("Geschwindigkeit") })
         // aRes of the shown (calibrated) values, raw ax as sent
         assertTrue(lines[17], lines[17].startsWith("1;0,1000;0,1000;0,20000;0,00000;1,00000;"))
         assertTrue(lines[17], lines[17].endsWith(";0,02000;-0,03000;0,00400;0,03628"))
@@ -137,7 +140,7 @@ class CsvExportTest {
     fun indexTimeComesFromTheRateNotFromBundledArrivals() {
         // 4 samples, the middle two arrive together
         val r = Recording(View.BARBELL.curves)
-        for (a in listOf(0L, 40L, 40L, 60L)) r.add(reading(a * ms), doubleArrayOf(0.0, 0.0))
+        for (a in listOf(0L, 40L, 40L, 60L)) r.add(reading(a * ms), doubleArrayOf(0.0))
         val (text, _) = csv(info(View.BARBELL), r)
         val rows = text.split("\r\n").filter { it.matches(Regex("^\\d+;.*")) }
         assertEquals(listOf("0;0,0000;0,0000", "1;0,0200;0,0400", "2;0,0400;0,0400", "3;0,0600;0,0600"),
@@ -176,8 +179,8 @@ class CsvExportTest {
         assertEquals("NaN", CsvExport.fixed(Double.NaN, 3))
         assertEquals("NaN", CsvExport.fixed(Double.POSITIVE_INFINITY, 3))
         val r = Recording(View.BARBELL.curves)
-        r.add(reading(0L), doubleArrayOf(Double.NaN, 0.0))
-        r.add(reading(20 * ms), doubleArrayOf(0.0, 0.0))
+        r.add(reading(0L), doubleArrayOf(Double.NaN))
+        r.add(reading(20 * ms), doubleArrayOf(0.0))
         assertEquals(1, csv(info(View.BARBELL), r).second.nonFinite)
     }
 

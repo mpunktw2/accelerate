@@ -144,17 +144,16 @@ fun SecondaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, 
     ) { Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
-/** Curve toggle instead of a check box: colour dot 9 dp; on = anthracite filled, off = white with light border. */
+/**
+ * Curve toggle instead of a check box: colour dot 9 dp; on = anthracite filled, off = white with light border.
+ * [onToggle] null = fixed (Story 51: the only curve of a view), shown as on and not clickable.
+ */
 @Composable
-fun CurveToggle(label: String, color: Color, checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        checked = checked,
-        onCheckedChange = { onToggle() },
-        modifier = modifier.height(44.dp),
-        shape = RoundedCornerShape(10.dp),
-        color = if (checked) Anthracite else SurfaceWhite,
-        border = if (checked) null else BorderStroke(1.dp, ToggleOffBorder),
-    ) {
+fun CurveToggle(label: String, color: Color, checked: Boolean, onToggle: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(10.dp)
+    val background = if (checked) Anthracite else SurfaceWhite
+    val border = if (checked) null else BorderStroke(1.dp, ToggleOffBorder)
+    val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.Center,
@@ -173,6 +172,19 @@ fun CurveToggle(label: String, color: Color, checked: Boolean, onToggle: () -> U
                 onTextLayout = { if (it.hasVisualOverflow) Log.i(LOG_TAG, "UI curve toggle label cut: \"$label\"") },
             )
         }
+    }
+    if (onToggle == null) {
+        Surface(modifier = modifier.height(44.dp), shape = shape, color = background, border = border, content = content)
+    } else {
+        Surface(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            modifier = modifier.height(44.dp),
+            shape = shape,
+            color = background,
+            border = border,
+            content = content,
+        )
     }
 }
 

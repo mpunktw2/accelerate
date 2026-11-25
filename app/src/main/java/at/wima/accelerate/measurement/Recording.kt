@@ -10,14 +10,16 @@ import kotlin.math.sqrt
 /**
  * The curves of the chart and the view they belong to. [key] is used in logs and preferences. [buttonLabel] is the
  * text of the curve toggle (Story 58, R11): one letter = one axis, several letters = magnitude of these axes.
+ * [csvColumn] is the column name in the CSV export with the unit (Story 51: "v_m/s" although the button says "Z").
  */
-enum class Curve(val key: String, @StringRes val buttonLabel: Int, val view: View) {
-    AX("ax", R.string.curve_x, View.DEFAULT),
-    AY("ay", R.string.curve_y, View.DEFAULT),
-    AZ("az", R.string.curve_z, View.DEFAULT),
-    ARES("ares", R.string.curve_xyz, View.DEFAULT),
-    AV("av", R.string.curve_z, View.BARBELL),
-    AH("ah", R.string.curve_xy, View.BARBELL),
+enum class Curve(val key: String, @StringRes val buttonLabel: Int, val view: View, val csvColumn: String) {
+    AX("ax", R.string.curve_x, View.DEFAULT, "X_g"),
+    AY("ay", R.string.curve_y, View.DEFAULT, "Y_g"),
+    AZ("az", R.string.curve_z, View.DEFAULT, "Z_g"),
+    ARES("ares", R.string.curve_xyz, View.DEFAULT, "XYZ_g"),
+
+    /** Vertical velocity of the barbell in m/s (Story 51, [VelocityTracker]). */
+    V("v", R.string.curve_z, View.BARBELL, "v_m/s"),
 }
 
 /** Curves of this view, in the order of [Curve]. */
@@ -26,7 +28,7 @@ val View.curves: List<Curve>
 
 /**
  * Samples of one measurement (start to stop) for the [curves] of one view; Default values are already transformed
- * with the active calibration. Time of sample i is i / rate; the rate comes from the arrival times over the whole
+ * with the active calibration, Hanteltraining values are the velocity of [VelocityTracker]. Time of sample i is i / rate; the rate comes from the arrival times over the whole
  * measurement (Story 40: no losses, but arrival times jitter and come bundled). Story 50: each sample also keeps the
  * nine raw sensor values ([RAW_COUNT], not calibrated) for the CSV export; float is enough for the sensor resolution.
  * Pure Kotlin.

@@ -3,13 +3,13 @@ package at.wima.accelerate.chart
 import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.Recording
 
-/** Visible value range of the y axis in g. */
+/** Visible value range of the y axis, in the unit of the curves (g or m/s). */
 data class YRange(val min: Double, val max: Double) {
     fun union(o: YRange) = YRange(minOf(min, o.min), maxOf(max, o.max))
 }
 
 /**
- * y axis rules: 10 % margin, at least 2 g range (symmetric), only visible curves.
+ * y axis rules: 10 % margin, at least a range of 2 (g or m/s, symmetric), only visible curves.
  * Live the range only grows ([grow]); toggling a curve or stopping determines it anew ([recompute]).
  * Pure Kotlin.
  */
@@ -46,14 +46,14 @@ class YAxis {
 
     companion object {
         const val MARGIN_FRACTION = 0.1
-        const val MIN_RANGE_G = 2.0
+        const val MIN_RANGE = 2.0
         val DEFAULT = YRange(-1.0, 1.0)
 
-        /** Range for the data min/max: 10 % margin; below 2 g extended symmetrically to exactly 2 g. */
+        /** Range for the data min/max: 10 % margin; below 2 extended symmetrically to exactly 2 (g or m/s). */
         fun forData(dataMin: Double, dataMax: Double): YRange {
             val span = dataMax - dataMin
-            if (span < MIN_RANGE_G) {
-                val pad = (MIN_RANGE_G - span) / 2
+            if (span < MIN_RANGE) {
+                val pad = (MIN_RANGE - span) / 2
                 return YRange(dataMin - pad, dataMax + pad)
             }
             val margin = span * MARGIN_FRACTION

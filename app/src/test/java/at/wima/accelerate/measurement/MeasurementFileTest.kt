@@ -33,7 +33,7 @@ class MeasurementFileTest {
         sensorAddress = "E3:17:5F:C3:71:CA",
         bandwidthRegister = bandwidth,
         calibration = calibration,
-        curveLabels = if (view == View.BARBELL) listOf("Z", "XY") else listOf("X", "Y", "Z", "XYZ"),
+        curveLabels = if (view == View.BARBELL) listOf("Z") else listOf("X", "Y", "Z", "XYZ"),
         endText = endText,
     )
 
@@ -198,9 +198,8 @@ class MeasurementFileTest {
         assertUnreadable("unknown_version", full)
     }
 
-    @Test
-    fun curvesNotMatchingTheViewAreUnreadable() {
-        // A valid file (correct checksum) whose view says barbell but whose curves are the default ones
+    /** A barbell file with a valid checksum, [labels] and [curveKeys] as given, no samples. */
+    private fun barbellFile(labels: List<String>, curveKeys: List<String>): ByteArray {
         val out = ByteArrayOutputStream()
         val crc = java.util.zip.CRC32()
         val d = DataOutputStream(java.util.zip.CheckedOutputStream(out, crc))
@@ -218,17 +217,27 @@ class MeasurementFileTest {
         d.writeBoolean(false)
         d.writeInt(0)
         d.writeBoolean(false)
-        d.writeInt(2)
-        d.writeUTF("Z")
-        d.writeUTF("XY")
+        d.writeInt(labels.size)
+        for (l in labels) d.writeUTF(l)
         d.writeUTF("Stopp")
-        d.writeInt(2)
-        d.writeUTF(Curve.AX.key)
-        d.writeUTF(Curve.AY.key)
+        d.writeInt(curveKeys.size)
+        for (k in curveKeys) d.writeUTF(k)
         d.writeInt(0)
         d.flush()
         DataOutputStream(out).writeLong(crc.value)
-        assertUnreadable("curves_mismatch", out.toByteArray())
+        return out.toByteArray()
+    }
+
+    @Test
+    fun curvesNotMatchingTheViewAreUnreadable() {
+        // A valid file (correct checksum) whose view says barbell but whose curve is a default one
+        assertUnreadable("curves_mismatch", barbellFile(listOf("Z"), listOf(Curve.AX.key)))
+    }
+
+    @Test
+    fun barbellFileOfVersion55IsUnreadable() {
+        // Story 51, rule 10: before, Hanteltraining had the curves av and ah (labels Z, XY)
+        assertUnreadable("labels_mismatch", barbellFile(listOf("Z", "XY"), listOf("av", "ah")))
     }
 
     @Test(expected = IllegalArgumentException::class)

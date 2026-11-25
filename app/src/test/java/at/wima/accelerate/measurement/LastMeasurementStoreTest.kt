@@ -26,12 +26,12 @@ class LastMeasurementStoreTest {
         sensorAddress = "E3:17:5F:C3:71:CA",
         bandwidthRegister = 4,
         calibration = null,
-        curveLabels = listOf("Z", "XY"),
+        curveLabels = listOf("Z"),
         endText = "Stopp",
     )
 
     private fun rec(n: Int) = Recording(View.BARBELL.curves).apply {
-        for (i in 0 until n) add(reading(i * 10_000_000L, ax = i / 10.0), doubleArrayOf(i * 0.5, 1.0))
+        for (i in 0 until n) add(reading(i * 10_000_000L, ax = i / 10.0), doubleArrayOf(i * 0.5))
     }
 
     @Test

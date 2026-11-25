@@ -19,19 +19,19 @@ class DisplayStoreTest {
 
     @Test
     fun storedValuesAreKept() {
-        val stored = mapOf(Curve.AX to true, Curve.AY to false, Curve.AZ to false, Curve.ARES to false, Curve.AV to false, Curve.AH to true)
+        val stored = mapOf(Curve.AX to true, Curve.AY to false, Curve.AZ to false, Curve.ARES to false, Curve.V to true)
         val loaded = DisplayStore.resolve { stored[it] }
-        assertEquals(setOf(Curve.AX, Curve.AH), loaded.visible)
+        assertEquals(setOf(Curve.AX, Curve.V), loaded.visible)
         assertTrue(loaded.notStored.isEmpty())
         assertTrue(loaded.repairedViews.isEmpty())
     }
 
     @Test
     fun viewWithoutVisibleCurveGetsFirstStartCurves() {
-        // As possible with version 50/51: Hanteltraining has both curves switched off
-        val stored = mapOf(Curve.AX to true, Curve.AY to false, Curve.AZ to false, Curve.ARES to false, Curve.AV to false, Curve.AH to false)
+        // Hanteltraining has its only curve switched off (not possible in the app, but stored values are not trusted)
+        val stored = mapOf(Curve.AX to true, Curve.AY to false, Curve.AZ to false, Curve.ARES to false, Curve.V to false)
         val loaded = DisplayStore.resolve { stored[it] }
-        assertEquals(setOf(Curve.AX, Curve.AV, Curve.AH), loaded.visible)
+        assertEquals(setOf(Curve.AX, Curve.V), loaded.visible)
         assertEquals(listOf(View.BARBELL), loaded.repairedViews)
     }
 

@@ -1,18 +1,11 @@
 package at.wima.accelerate
 
 /**
- * Version text for the start log (the logo tooltip shows the version since Story 58): "49 (Rel)" for release builds, "49 (Dev)" for debug builds.
- * Any other build type is shown as it is, e.g. "49 (staging)".
+ * Version text for the logo tooltip, the start log and the CSV head (Story 51, addendum 2): "56" for release builds,
+ * "56 (Dev)" for debug builds. Any other build type is shown in brackets, e.g. "56 (staging)".
  */
 fun versionLabel(versionName: String, buildType: String): String = when (buildType) {
-    "release" -> "$versionName (Rel)"
+    "release" -> versionName
     "debug" -> "$versionName (Dev)"
     else -> "$versionName ($buildType)"
-}
-
-/** Variant shown in the logo tooltip (Story 58): "Rel", "Dev", any other build type as it is. */
-fun versionVariant(buildType: String): String = when (buildType) {
-    "release" -> "Rel"
-    "debug" -> "Dev"
-    else -> buildType
 }

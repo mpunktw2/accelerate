@@ -29,7 +29,7 @@ class DisplayStore(context: Context) {
 
     companion object {
         const val PREFS_NAME = "display"
-        val FIRST_START = setOf(Curve.ARES, Curve.AV, Curve.AH)
+        val FIRST_START = setOf(Curve.ARES, Curve.V)
 
         /**
          * Visible curves from the stored values ([stored] null = no value): a curve without stored value gets its

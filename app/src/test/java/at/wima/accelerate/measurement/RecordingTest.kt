@@ -84,15 +84,14 @@ class RecordingTest {
     }
 
     @Test
-    fun barbellRecordingHoldsVerticalAndHorizontal() {
+    fun barbellRecordingHoldsTheVelocity() {
         val r = Recording(View.BARBELL.curves)
-        assertEquals(listOf(Curve.AV, Curve.AH), r.curves)
-        r.add(reading(0L), doubleArrayOf(0.5, 0.1))
-        r.add(reading(100_000_000L), doubleArrayOf(-0.3, 0.4))
-        assertEquals(-0.3, r.value(Curve.AV, 1), 1e-12)
-        assertEquals(0.4, r.value(Curve.AH, 1), 1e-12)
-        assertEquals(-0.3, r.min(Curve.AV)!!, 1e-12)
-        assertEquals(0.5, r.max(Curve.AV)!!, 1e-12)
+        assertEquals(listOf(Curve.V), r.curves)
+        r.add(reading(0L), doubleArrayOf(0.5))
+        r.add(reading(100_000_000L), doubleArrayOf(-0.3))
+        assertEquals(-0.3, r.value(Curve.V, 1), 1e-12)
+        assertEquals(-0.3, r.min(Curve.V)!!, 1e-12)
+        assertEquals(0.5, r.max(Curve.V)!!, 1e-12)
         assertEquals(10.0, r.rateHz()!!, 1e-9)
     }
 
@@ -105,7 +104,7 @@ class RecordingTest {
     @Test(expected = IllegalArgumentException::class)
     fun curveOfAnotherViewIsRefused() {
         val r = rec(listOf(0L, 100L))
-        r.value(Curve.AV, 0)
+        r.value(Curve.V, 0)
     }
 
     @Test
@@ -124,7 +123,7 @@ class RecordingTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun wrongNumberOfValuesIsRefused() {
-        Recording(View.BARBELL.curves).add(reading(0L), doubleArrayOf(1.0))
+        Recording(View.BARBELL.curves).add(reading(0L), doubleArrayOf(1.0, 2.0))
     }
 
     @Test
@@ -146,7 +145,7 @@ class RecordingTest {
             val v = i.toDouble()
             r.add(
                 reading(i * 20 * ms, 0.1 * v, -0.2 * v, 1.0 + v, 1.5 * v, -2.5 * v, 3.5 * v, 10.0 + v, -20.0 - v, 179.5 - v),
-                doubleArrayOf(v, 10 * v),
+                doubleArrayOf(v),
             )
         }
         assertEquals(5, r.size)
@@ -154,8 +153,7 @@ class RecordingTest {
             val v = i.toDouble()
             val expected = listOf(0.1 * v, -0.2 * v, 1.0 + v, 1.5 * v, -2.5 * v, 3.5 * v, 10.0 + v, -20.0 - v, 179.5 - v)
             for (k in 0 until Recording.RAW_COUNT) assertEquals("i=$i k=$k", expected[k], r.raw(i, k), 1e-4)
-            assertEquals(v, r.value(Curve.AV, i), 1e-12)
-            assertEquals(10 * v, r.value(Curve.AH, i), 1e-12)
+            assertEquals(v, r.value(Curve.V, i), 1e-12)
             assertEquals(i * 20 * ms, r.arrivalNanos(i))
         }
     }
@@ -175,7 +173,7 @@ class RecordingTest {
     fun rawValuesSurviveGrowing() {
         val n = Recording.INITIAL_CAPACITY * 2 + 3
         val r = Recording(View.BARBELL.curves)
-        for (i in 0 until n) r.add(reading(i * ms, yaw = (i % 360).toDouble()), doubleArrayOf(0.0, 0.0))
+        for (i in 0 until n) r.add(reading(i * ms, yaw = (i % 360).toDouble()), doubleArrayOf(0.0))
         assertEquals(n, r.size)
         for (i in listOf(0, Recording.INITIAL_CAPACITY - 1, Recording.INITIAL_CAPACITY, n - 1)) {
             assertEquals((i % 360).toDouble(), r.raw(i, 8), 1e-4)

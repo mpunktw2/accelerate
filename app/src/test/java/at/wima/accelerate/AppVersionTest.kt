@@ -6,8 +6,8 @@ import org.junit.Test
 class AppVersionTest {
 
     @Test
-    fun releaseBuildShowsRel() {
-        assertEquals("49 (Rel)", versionLabel("49", "release"))
+    fun releaseBuildShowsNumberOnly() {
+        assertEquals("49", versionLabel("49", "release"))
     }
 
     @Test
@@ -18,12 +18,5 @@ class AppVersionTest {
     @Test
     fun otherBuildTypeIsShownAsIs() {
         assertEquals("49 (staging)", versionLabel("49", "staging"))
-    }
-
-    @Test
-    fun variantFromBuildType() {
-        assertEquals("Dev", versionVariant("debug"))
-        assertEquals("Rel", versionVariant("release"))
-        assertEquals("staging", versionVariant("staging"))
     }
 }

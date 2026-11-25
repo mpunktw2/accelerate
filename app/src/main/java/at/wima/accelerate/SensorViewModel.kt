@@ -26,9 +26,9 @@ import at.wima.accelerate.measurement.CsvExport
 import at.wima.accelerate.measurement.ExportInfo
 import at.wima.accelerate.measurement.LastMeasurementStore
 import at.wima.accelerate.measurement.Recording
+import at.wima.accelerate.measurement.VelocityTracker
 import at.wima.accelerate.measurement.View
 import at.wima.accelerate.measurement.curves
-import at.wima.accelerate.sensor.Attitude
 import at.wima.accelerate.sensor.RateResult
 import at.wima.accelerate.sensor.RateSetup
 import at.wima.accelerate.sensor.SampleRate
@@ -152,6 +152,9 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     /** Samples of the current or last measurement (calibrated as shown); null before the first start. */
     var recording: Recording? = null
         private set
+
+    /** Velocity of the running Hanteltraining measurement (Story 51); null in other views. */
+    private var velocity: VelocityTracker? = null
 
     /** Head values of [recording] for the CSV export, fixed at start (end text at stop), Story 50. */
     private var exportInfo: ExportInfo? = null
@@ -540,7 +543,11 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             return
         }
         recording = Recording(ui.view.curves)
-        exportInfo = newExportInfo()
+        val info = newExportInfo()
+        exportInfo = info
+        // Story 51: dt = 1 / selected rate (deviation 1); the rate state shows whether the sensor confirmed it
+        velocity = if (ui.view == View.BARBELL) VelocityTracker(ui.rate.hz) else null
+        if (velocity != null) Log.i(LOG_TAG, "VEL start rate=${ui.rate.hz} state=\"${info.rateText}\"")
         yAxis.reset()
         val calibrated = when {
             ui.view != View.DEFAULT -> "not_used"
@@ -592,8 +599,14 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
                 "Nur ein Messwert empfangen – keine Kurve" + if (why.isEmpty()) "" else " – Messung beendet$why",
             )
             // Story 58, addendum 1: short form; the reason of an automatic stop stays (in brackets)
-            else -> UiMessage.info(String.format(DE, "%d Werte · %.1f s · %.1f Hz%s", n, duration, rate, why))
+            else -> {
+                val text = String.format(DE, "%d Werte · %.1f s · %.1f Hz%s", n, duration, rate, why)
+                // Story 51, rule 6: without any rest the velocity stayed 0
+                if (velocity?.restCount == 0) UiMessage.error("$text – $NO_REST_TEXT") else UiMessage.info(text)
+            }
         }
+        velocity?.let { Log.i(LOG_TAG, "VEL summary rests=${it.restCount} attitude_uncertain=${it.attitudeUncertain}") }
+        velocity = null
         yAxis.recompute(recording, shownCurves(ui.visible))
         logDefaultY()
         ui = ui.copy(
@@ -729,10 +742,44 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         when (ui.view) {
             View.DEFAULT -> rec.add(reading, calibration?.apply(raw) ?: raw)
             View.BARBELL -> {
-                val (vertical, horizontal) = Attitude.of(reading)
-                rec.add(reading, doubleArrayOf(vertical, horizontal))
+                val tracker = velocity ?: return
+                val step = tracker.next(reading)
+                rec.add(reading, doubleArrayOf(step.v))
+                for (e in step.events) onVelocityEvent(e, tracker)
             }
             View.RAW -> Unit // no measurement in this view (start is refused)
+        }
+    }
+
+    /** Story 51: rests and the attitude check in the log; an uncertain attitude also on screen (rule 7). */
+    private fun onVelocityEvent(e: VelocityTracker.Event, tracker: VelocityTracker) {
+        val rate = ui.rate.hz.toDouble()
+        when (e) {
+            is VelocityTracker.Event.RestStart ->
+                Log.i(LOG_TAG, String.format(Locale.ROOT, "VEL rest start t_s=%.2f n=%d", e.startIndex / rate, tracker.restCount))
+            is VelocityTracker.Event.RestEnd -> Log.i(
+                LOG_TAG,
+                String.format(
+                    Locale.ROOT, "VEL rest end t_s=%.2f dur_s=%.2f g=%.4f attitude_deg=%.1f",
+                    e.index / rate, e.durationS, e.gravityG, e.attitudeDeg,
+                ),
+            )
+            is VelocityTracker.Event.AttitudeChanged -> {
+                Log.i(
+                    LOG_TAG,
+                    String.format(
+                        Locale.ROOT, "VEL attitude %s t_s=%.2f angle_deg=%.1f limit_deg=%.1f",
+                        if (e.uncertain) "uncertain" else "ok", e.index / rate, e.angleDeg, VelocityTracker.ATTITUDE_MAX_DEG,
+                    ),
+                )
+                if (e.uncertain) {
+                    ui = ui.copy(message = UiMessage.error(ATTITUDE_UNCERTAIN_TEXT))
+                    logMessage(ui.message)
+                } else if (ui.message?.text == ATTITUDE_UNCERTAIN_TEXT) {
+                    ui = ui.copy(message = null)
+                    Log.i(LOG_TAG, "message: cleared (attitude ok again)")
+                }
+            }
         }
     }
 
@@ -786,7 +833,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     private fun stoppedDuration(): Double? = if (ui.measuring) null else recording?.durationS()
 
     private fun logDefaultY() {
-        if (yAxis.isDefault) Log.i(LOG_TAG, "DISPLAY y axis default -1..+1 g (no visible curve with data)")
+        if (yAxis.isDefault) Log.i(LOG_TAG, "DISPLAY y axis default -1..+1 (no visible curve with data)")
     }
 
     private fun loadDisplay() {
@@ -1178,6 +1225,10 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         const val STATS_LOG_INTERVAL_NANOS = 10_000_000_000L
         const val MAX_REJECTED_LOGGED = 20
         const val LAST_CURVE_TEXT = "Mindestens eine Kurve muss sichtbar sein"
+
+        /** Story 51: messages about the velocity in Hanteltraining. */
+        const val ATTITUDE_UNCERTAIN_TEXT = "Lage des Sensors unsicher – kurz ganz ruhig ablegen"
+        const val NO_REST_TEXT = "keine Ruhe erkannt – vor dem Zug kurz ruhig halten"
 
         /** Story 62: messages about the stored last measurement. */
         const val LAST_UNREADABLE_TEXT = "Letzte Messung nicht lesbar – verworfen"

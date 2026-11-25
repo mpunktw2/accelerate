@@ -22,7 +22,7 @@ testable on the device.
 - `continue`/`break`/early `return` are allowed here (unlike the desktop project).
 - Version (deployment process, as of 17.11.2026): version number N is an integer, consecutive and independent of
   the story numbers. `versionCode = N` and `versionName = "N"` in `app/build.gradle.kts`; the app shows
-  "Accelerate N (Rel)" or "(Dev)". One version = one story commit (may contain several stories); N is increased
+  "Accelerate N" (release) or "Accelerate N (Dev)" (debug; Story 51, addendum 2). One version = one story commit (may contain several stories); N is increased
   by 1 per story commit. The story number does not go into the version.
 
 ## Build and install
@@ -62,7 +62,11 @@ testable on the device.
   Bluetooth off for a test must be restored).
 - Any other device (e.g. Heli's phone) is private: only in manual mode, only `adb install` of the app, no logcat,
   no screenshots, no input.
-- `.claude/settings.json` denies `adb pull`, `adb push`, `rm` in `adb shell`, `settings put` and `reboot`.
+- Fetching files (`adb -s <serial> pull`, `adb -s <serial> exec-out run-as at.wima.accelerate cat … > …`) is allowed
+  only from the S20 and the Tab A, and only into `claude/daten/` (git-ignored). The hook
+  `.claude/hooks/adb_fetch_guard.py` enforces this. `.claude/settings.json` still denies `push`, `rm` in
+  `adb shell`, `settings put` and `reboot`. Fetching from any other device (S24, Heli's phone, unknown devices)
+  stays forbidden.
 
 ## Reference system (read-only)
 - Desktop app `S:\accelerate\0pgm\src\accelerate` (Java 8) and BLE bridge `S:\accelerate\0pgm\src\Wt901BleBridge`
@@ -80,3 +84,17 @@ All files under `claude/` are versioned.
   (`storyNN_<n>_plan.md`), never only to the plan-mode file.
 - Up to Story 41 the old names (`storyNN_briefing.md`, `_referenz.md`, `_plan.md`, `_bericht.md`, …) stay as
   they are.
+
+## Workflow (Design-Chat → Briefing → Umsetzung)
+- Story-Dateien unter claude/: storyNN_<n>_<art>.md, n = höchste vorhandene
+  Nummer + 1 (z. B. _1_auszug, _2_briefing, _3_plan, _4_bericht).
+- Auszug: nur lesen, keine Codeänderung; am Ende „angesehen / bewusst
+  weggelassen“.
+- Antwort auf ein Briefing immer als eigene Plan-Datei, bevor Code geändert
+  wird. Abweichungen vom Briefing dort aufführen und erst nach Freigabe umsetzen.
+- Bericht: Änderungen, Tests, Abnahme. Abnahme, Messungen und Nachträge kommen
+  als Abschnitte in den Bericht, nicht in eigene Dateien.
+- Jede Story erhöht die Version um 1 (unabhängig von der Story-Nummer).
+- Kein Commit – das macht Manfred nach der Abnahme.
+- Vom Testgerät geholte Messdateien liegen in claude/daten/ (von Git ignoriert);
+  Claude Code darf sie von S20 und Tab A selbst holen (siehe Device).

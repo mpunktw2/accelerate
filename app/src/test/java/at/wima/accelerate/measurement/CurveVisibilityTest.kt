@@ -25,23 +25,23 @@ class CurveVisibilityTest {
         // Curves of the other view do not count
         assertSame(
             CurveVisibility.Toggle.LastVisible,
-            CurveVisibility.toggle(setOf(Curve.AV, Curve.AX, Curve.AY), Curve.AV),
+            CurveVisibility.toggle(setOf(Curve.V, Curve.AX, Curve.AY), Curve.V),
         )
     }
 
     @Test
     fun repairGivesFirstStartCurvesOnlyToViewsWithoutVisibleCurve() {
-        val firstStart = setOf(Curve.ARES, Curve.AV, Curve.AH)
+        val firstStart = setOf(Curve.ARES, Curve.V)
         val r = CurveVisibility.repair(setOf(Curve.AX), firstStart)
-        assertEquals(setOf(Curve.AX, Curve.AV, Curve.AH), r.visible)
+        assertEquals(setOf(Curve.AX, Curve.V), r.visible)
         assertEquals(listOf(View.BARBELL), r.repairedViews)
 
         val none = CurveVisibility.repair(emptySet(), firstStart)
         assertEquals(firstStart, none.visible)
         assertEquals(listOf(View.DEFAULT, View.BARBELL), none.repairedViews)
 
-        val ok = CurveVisibility.repair(setOf(Curve.AY, Curve.AH), firstStart)
-        assertEquals(setOf(Curve.AY, Curve.AH), ok.visible)
+        val ok = CurveVisibility.repair(setOf(Curve.AY, Curve.V), firstStart)
+        assertEquals(setOf(Curve.AY, Curve.V), ok.visible)
         assertTrue(ok.repairedViews.isEmpty())
     }
 }
