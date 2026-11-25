@@ -20,3 +20,6 @@ keystore.properties
 # OS files
 Thumbs.db
 .DS_Store
+
+# Story 62: CSV files fetched from the test device by the owner (not versioned)
+/claude/daten/

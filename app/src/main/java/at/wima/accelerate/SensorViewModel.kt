@@ -24,6 +24,7 @@ import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.CurveVisibility
 import at.wima.accelerate.measurement.CsvExport
 import at.wima.accelerate.measurement.ExportInfo
+import at.wima.accelerate.measurement.LastMeasurementStore
 import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.View
 import at.wima.accelerate.measurement.curves
@@ -160,6 +161,12 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
 
     /** Writes the CSV file off the main thread (Story 50). */
     private val shareExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    /** The last stopped measurement in filesDir (Story 62). */
+    private val lastStore = LastMeasurementStore(app.filesDir)
+
+    /** Saving and deleting [lastStore] off the main thread, in the order requested (save before a later delete). */
+    private val lastExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val yAxis = YAxis()
     private var startPending = false
 
@@ -212,6 +219,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         loadDisplay()
         loadView()
         loadRate()
+        // Story 62: after view and display, which decide whether and how the measurement is shown
+        loadLastMeasurement()
     }
 
     // ------------------------------------------------------------------ actions from the activity
@@ -539,6 +548,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             else -> "no"
         }
         Log.i(LOG_TAG, "MEAS start conn=$connectionId view=${ui.view.key} calibrated=$calibrated")
+        // Story 62, rule 3: the previous measurement disappears from the screen, so also from the file
+        deleteLastMeasurement("start")
         DrawTiming.reset()
         ui = ui.copy(
             measuring = true,
@@ -594,6 +605,121 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             chartVersion = ui.chartVersion + 1,
         )
         logMessage(message)
+        // Story 62: keep the stopped measurement, for every stop reason, when it has a curve (a rate)
+        val info = exportInfo
+        if (rec != null && n > 0 && rate != null && info != null) {
+            saveLastMeasurement(rec, info)
+        } else {
+            Log.i(LOG_TAG, "LAST save skipped reason=${if (n == 0) "no_samples" else "no_rate"} n=$n")
+        }
+    }
+
+    // ------------------------------------------------------------------ last measurement (Story 62)
+
+    /** Background thread: writes the file; the result is logged on the main thread. */
+    private fun saveLastMeasurement(rec: Recording, info: ExportInfo) {
+        // The stopped recording and its info are not changed any more (a new start creates new ones)
+        lastExecutor.execute {
+            val result = lastStore.save(info, rec)
+            handler.post { onLastMeasurementSaved(result, rec.size) }
+        }
+    }
+
+    private fun onLastMeasurementSaved(result: LastMeasurementStore.SaveResult, samples: Int) {
+        when (result) {
+            is LastMeasurementStore.SaveResult.Ok ->
+                Log.i(LOG_TAG, "LAST save ok n=$samples bytes=${result.bytes} ms=${result.ms}")
+            is LastMeasurementStore.SaveResult.Failed -> {
+                Log.i(LOG_TAG, "LAST save failed n=$samples detail=${result.detail}")
+                ui = ui.copy(message = UiMessage.error("$LAST_NOT_SAVED_TEXT (${result.detail})"))
+                logMessage(ui.message)
+            }
+        }
+    }
+
+    /** Background thread, after any pending save; [reason] = start, view_change. */
+    private fun deleteLastMeasurement(reason: String) {
+        lastExecutor.execute {
+            val result = lastStore.delete()
+            handler.post { Log.i(LOG_TAG, "LAST delete reason=$reason deleted=${deletedText(result)}") }
+        }
+    }
+
+    private fun deletedText(result: LastMeasurementStore.DeleteResult) = when (result) {
+        LastMeasurementStore.DeleteResult.NoFile -> "no_file"
+        is LastMeasurementStore.DeleteResult.Done -> result.deleted.toString()
+    }
+
+    /** At creation of the view model (main thread, synchronous): shows the last stopped measurement again. */
+    private fun loadLastMeasurement() {
+        val loaded = lastStore.load()
+        val tmpLeft = loaded.tmpLeft
+        if (tmpLeft != null) {
+            Log.i(LOG_TAG, "LAST load tmp_left bytes=${tmpLeft.bytes} deleted=${tmpLeft.deleted} (interrupted write)")
+        }
+        when (val r = loaded.result) {
+            LastMeasurementStore.LoadResult.None -> {
+                Log.i(LOG_TAG, "LAST load none")
+                if (tmpLeft != null) showLastUnreadable()
+            }
+            is LastMeasurementStore.LoadResult.Unreadable -> {
+                Log.i(
+                    LOG_TAG,
+                    "LAST load unreadable reason=${r.key} detail=${r.detail} bytes=${r.bytes} deleted=${r.deleted}",
+                )
+                showLastUnreadable()
+            }
+            is LastMeasurementStore.LoadResult.Ok -> {
+                if (r.info.view != ui.view) {
+                    // Rule 6: should not happen (a view change deletes the file)
+                    val deleted = deletedText(lastStore.delete())
+                    Log.i(
+                        LOG_TAG,
+                        "LAST load discarded reason=view_mismatch file=${r.info.view.key} current=${ui.view.key} " +
+                            "deleted=$deleted",
+                    )
+                    val name = getApplication<Application>().getString(r.info.view.label)
+                    ui = ui.copy(message = UiMessage.error("Letzte Messung gehört zum Profil $name – verworfen"))
+                    logMessage(ui.message)
+                    return
+                }
+                restoreLastMeasurement(r.info, r.recording)
+                Log.i(
+                    LOG_TAG,
+                    "LAST load ok view=${r.info.view.key} n=${r.recording.size} bytes=${r.bytes} ms=${r.ms}",
+                )
+                logMessage(ui.message)
+            }
+        }
+    }
+
+    private fun showLastUnreadable() {
+        ui = ui.copy(message = UiMessage.error(LAST_UNREADABLE_TEXT))
+        logMessage(ui.message)
+    }
+
+    /** Same state as right after the stop: whole measurement, y range anew, share available (rule 4). */
+    private fun restoreLastMeasurement(info: ExportInfo, rec: Recording) {
+        // MeasurementFile only returns recordings with a rate
+        val rate = requireNotNull(rec.rateHz()) { "restored recording without rate" }
+        val duration = requireNotNull(rec.durationS())
+        recording = rec
+        exportInfo = info
+        yAxis.recompute(rec, shownCurves(ui.visible))
+        logDefaultY()
+        // Rule 5: start time of the measurement; the reason of an automatic stop in brackets, as in the stop message
+        val why = if (info.endText == endText("user")) "" else " (${info.endText})"
+        val text = String.format(
+            DE, "Letzte Messung %s: %d Werte · %.1f s · %.1f Hz%s",
+            info.start.format(LAST_START_FORMAT), rec.size, duration, rate, why,
+        )
+        ui = ui.copy(
+            shareAvailable = true,
+            message = UiMessage.info(text),
+            viewport = TimeViewport.full(duration),
+            yRange = yAxis.range,
+            chartVersion = ui.chartVersion + 1,
+        )
     }
 
     /** Default: calibrated ax/ay/az/aRes as before; barbell: vertical and horizontal from the sensor angles. */
@@ -707,6 +833,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             LOG_TAG,
             "VIEW change from=${ui.view.key} to=${view.key} discarded_curve=${if (discarded) "yes" else "no"} ok=$saved",
         )
+        // Story 62, rule 3: the discarded curve must not come back after a restart
+        if (discarded) deleteLastMeasurement("view_change")
         ui = ui.copy(
             view = view,
             shareAvailable = false,
@@ -1026,6 +1154,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     override fun onCleared() {
         handler.removeCallbacks(tick)
         shareExecutor.shutdownNow()
+        // Not shutdownNow: a running save of the last measurement must finish
+        lastExecutor.shutdown()
         abortCalibration("viewmodel_cleared")
         client.closeNow("viewmodel cleared")
         getApplication<Application>().unregisterReceiver(bluetoothStateReceiver)
@@ -1048,6 +1178,13 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         const val STATS_LOG_INTERVAL_NANOS = 10_000_000_000L
         const val MAX_REJECTED_LOGGED = 20
         const val LAST_CURVE_TEXT = "Mindestens eine Kurve muss sichtbar sein"
+
+        /** Story 62: messages about the stored last measurement. */
+        const val LAST_UNREADABLE_TEXT = "Letzte Messung nicht lesbar – verworfen"
+        const val LAST_NOT_SAVED_TEXT = "Letzte Messung nicht gespeichert – geht beim Schließen der App verloren"
+
+        /** Start time in the message after loading, e.g. "24.11. 10:08". */
+        private val LAST_START_FORMAT = DateTimeFormatter.ofPattern("dd.MM. HH:mm", DE)
 
         /** Folder in the app cache for shared files (res/xml/file_paths.xml); emptied before each share. */
         const val SHARE_DIR = "share"
