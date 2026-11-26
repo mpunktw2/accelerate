@@ -173,7 +173,8 @@ object CsvExport {
     private fun velocityText(): String {
         val t = VelocityTracker
         return "v senkrecht = Summe (a·u − g_Ruhe) · ${fixed(t.STANDARD_GRAVITY, 5)} m/s² · Δt mit Δt = 1/Rate gewählt, " +
-            "0 in jeder Ruhe und vor der ersten Ruhe, u aus Roll/Pitch (Z-Y-X), " +
+            "0 in jeder Ruhe und vor der ersten Ruhe, 0 ab Drehrate ≥ ${fixed(t.SATURATION_DPS, 0)} °/s auf einer Achse " +
+            "bis zur nächsten Ruhe, u aus Roll/Pitch (Z-Y-X), " +
             "Ruhe = |w| < ${fixed(t.REST_GYRO_DPS, 0)} °/s und ||a| − 1 g| < ${fixed(t.REST_ACCEL_G, 2)} g " +
             "für mindestens ${fixed(t.REST_MIN_S, 2)} s, g_Ruhe = Mittel von a·u über die letzte Ruhe"
     }

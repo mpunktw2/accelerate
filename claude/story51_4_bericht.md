@@ -1,12 +1,14 @@
 # Story 51 – Geschwindigkeit der Hantelstange – Bericht
 
-Stand 25.11.2026, 14:55. Version 56 (Dev) ist auf dem S20 installiert. Kein Commit (macht Manfred).
+Stand 26.11.2026, 08:15. Version 57 (Dev) ist auf dem S20 installiert. Kein Commit (macht Manfred).
 
 ## Zusammenfassung
 
 - Umsetzung fertig, alle Unit-Tests grün. Mess-Test gegen Tabelle V1 stimmt.
 - Nachtrag 1 (Ruheschwelle 0,12 g): nachgerechnet, Bedingungen nicht erfüllt → bleibt 0,1 g.
 - Nachtrag 2 (Versionsanzeige ohne „(Rel)“): umgesetzt.
+- Nachtrag 4 (Drehraten-Anschlag → v = 0 bis zur Ruhe): nachgerechnet, Bedingungen erfüllt, eingebaut in
+  Version 57. Funktionstest am S20 bestanden (2. Versuch).
 - Gerätefreigabe zum Holen von Dateien (S20, Tab A → `claude/daten/`): umgesetzt per Hook, geht mit dem Commit.
 - Abnahme am S20: **1–8 bestanden** (3 und 4 als Funktionstest; Vorgehen geändert, siehe unten).
 - Die fachliche Abnahme folgt im Kraftraum. Offene Punkte dafür: siehe „Offen für den Kraftraum“.
@@ -145,7 +147,7 @@ Am S20 nur noch reine Funktionstests (3, 4, 5, 7, 8). Die fachliche Abnahme (Ges
 falsche Ruhe beim Absenken) erfolgt im Kraftraum mit einem Testprotokoll. Kein Nachtrag 3, keine
 Schwellenänderung.
 
-## Einordnung der Befunde nach Sensorort (laut `claude/daten/messprotokoll.md`)
+## Einordnung der Befunde nach Sensorort (laut `claude/daten/messprotokoll20261123.md`)
 
 Nur eingeordnet, nicht neu gerechnet. Maßgeblich ist die Stange; das Handgelenk ist nur Vergleich.
 
@@ -301,3 +303,92 @@ keine Spalte `v_m/s`. Einzige Änderung: `App;Accelerate 56 (Dev)` (Nachtrag 2).
 - Meldung auf dem Bildschirm: „Letzte Messung nicht lesbar – verworfen“.
 - Die Datei ist gelöscht.
 - `DISPLAY load visible=ares,v (first start: v)`.
+
+## Nachtrag 4: Drehraten-Anschlag → v = 0 bis zur Ruhe (Manfred, 26.11.)
+
+### Schritt 1: Nachrechnung (Tracker unverändert, Regel von außen angelegt)
+
+Regel: Erreicht eine Achse der Drehrate |w| ≥ 1990 °/s, ist v = 0 ab diesem Wert bis zur nächsten bestätigten
+Ruhe. Gerechnet über alle 17 Dateien in `claude/daten/` (vorübergehender Test, danach gelöscht).
+
+**Bedingung 1 – alle Spitzen der Aufwärtsphasen unverändert (±0,01 m/s): erfüllt.** Alle Spitzen über 1,2 m/s
+in allen Hantel-, Sprung- und Schüttel-Dateien sind gleich geblieben (Abweichung 0,000). Einzige Ausnahme ist
+23.11. 17-21 („Stange rotieren“, kein Hantelzug, wird nicht ausgewertet). Dort fällt ein Buckel von 2,01 auf
+0,08 m/s, weil die Drehrate schon vor der Spitze am Anschlag ist.
+
+Größte Werte bis zur Spitze in den Kraftraum-Dateien (Stange): Drehrate je Achse höchstens 731 °/s (23.11.)
+bzw. 685 °/s (25.11.), |a| höchstens 3,2 g (23.11.) bzw. 2,3 g (25.11.). Abstand zur Schwelle 1990 °/s also
+mehr als 1250 °/s.
+
+**Bedingung 2 – kein v < −5 m/s mehr in den Dateien vom 25.11.: erfüllt.**
+
+| Datei 25.11. | Übung | Anschlag (Beginn–Ruhe, s) | Minimum v vorher | Minimum v nachher |
+|---|---|---|---|---|
+| 19-03-10 | Reißen | – | −2,13 | −2,13 |
+| 19-09-56 | Stoßen | 67,84–71,55; 119,71–122,51 | −11,57 | −2,88 |
+| 19-17-40 | Stoßen | 31,69–33,92; 75,07–75,94; 86,23–89,60; 135,53–137,37 | −17,30 | −2,94 |
+| 19-24-21 | Stoßen | 30,81–32,27; 84,73–87,00 | −16,23 | −2,97 |
+
+(14-51 und 14-52 vom 25.11. sind Abnahme-Dateien vom Tisch: kein Anschlag, Minimum −0,21 bzw. −0,70.)
+
+Auffällig: In 19-17-40 gibt es vier Anschläge bei drei Wiederholungen. Der bei 75,07 s liegt **nach dem Umsetzen**
+(Spitze 1,75 m/s bei 74,8 s, also vorher und unverändert), nicht beim Abwerfen. Bis zum Ausstoß (Spitze 1,83 m/s
+bei 82,2 s) kommt eine Ruhe, der Ausstoß ist daher nicht betroffen. In 19-09-56 gibt es nur zwei Anschläge bei drei
+Wiederholungen; das Minimum ohne Anschlag liegt dort bei −2,88 m/s.
+
+Weitere Dateien: 24.11. 10-19 (geschüttelt) 2 Anschläge, Minimum −25,49 → −5,03; 10-08 kein Anschlag
+(höchstens 1339 °/s), Minimum bleibt −21,30 (wildes Schütteln ohne Anschlag, nicht Gegenstand der Regel).
+
+Ergebnis: beide Bedingungen erfüllt → eingebaut (Schritt 2).
+
+### Schritt 2: Einbau (Version 57)
+
+- **`VelocityTracker`:** Neue Konstante `SATURATION_DPS = 1990.0`. Erreicht eine Achse |wx|, |wy| oder |wz| diesen
+  Wert, ist v = 0 ab diesem Wert und es wird nicht integriert, bis die nächste Ruhe bestätigt ist. Ruhe-Erkennung,
+  g_Ruhe und Lageprüfung laufen dabei unverändert weiter. Neue Ereignisse `Saturated` (erster Wert am Anschlag)
+  und `Resumed` (Wert, mit dem die Ruhe bestätigt wird).
+- **`SensorViewModel`:** Log `VEL saturated t_s=… w_dps=… limit_dps=1990 (v = 0 until the next rest)` und
+  `VEL resume t_s=… (rest confirmed)`. Nur im Log, nicht auf dem Bildschirm (Briefing).
+- **CSV-Kopfzeile „Geschwindigkeit“:** ergänzt um „0 ab Drehrate ≥ 1990 °/s auf einer Achse bis zur nächsten Ruhe“.
+- `VelocityEvaluation` listet zusätzlich je Datei das Minimum von v und die Anschlag-Abschnitte.
+- Version 57.
+
+**Tests:** Neu `VelocityTrackerTest.saturationGivesZeroUntilTheNextRestThenNormal`: 1989 °/s wird noch
+integriert. Bei −1990 °/s (negativ zählt auch) ist v = 0, und es gibt genau ein `Saturated`. Danach bleibt v ohne
+Ruhe 0, ohne weitere Ereignisse. Bei der Bestätigung der Ruhe kommt `Resumed`, danach wird wieder normal
+integriert. `CsvExportTest` an die neue Kopfzeile angepasst. `gradlew test`: 208 Tests, alle grün.
+
+**Mess-Test mit dem eingebauten Tracker:** Die Anschlag-Abschnitte und die Minima stimmen genau mit Schritt 1
+überein. `story51_auswertung.csv` ist gegenüber Version 56 unverändert, bis auf den weggefallenen Buckel in
+17-21 („Stange rotieren“). Die Dateien vom 25.11. sind neu hinzugekommen.
+
+**Beobachtung (nicht geändert):** In den Stoß-Dateien vom 25.11. meldet die Lageprüfung direkt nach jedem
+Anschlag für 0,9–3,6 s „Lage unsicher“ (z. B. 19-09-56: 71,55–73,20 s; in 19-17-40 ab 137,37 s bis zum
+Dateiende). Die Meldung erscheint dann auf dem
+Bildschirm. Dabei sind auch Ruhen mit falschem g_Ruhe (19-17-40: 89,36 s mit 0,81 g und 32,9°, 137,13 s mit
+0,24 g und 76°). Bis zum nächsten Zug folgte in diesen Dateien immer noch eine Ruhe mit richtiger Lage, daher
+sind die Spitzen davon nicht betroffen.
+
+### Schritt 3: Funktionstest am S20 (mit Manfred)
+
+Version 57 (Dev) ist installiert (26.11., 08:09). Funktionstest steht aus.
+
+**1. Versuch 08:11:38, 200 Hz, 13,2 s – Anschlag nicht erreicht.** Ruhe 0–3,48 s, dann geschüttelt, Ruhe ab
+8,32 s. Log: kein `VEL saturated`, `VEL summary rests=2 attitude_uncertain=false`, kein Absturz (Crash-Puffer
+leer). Bildschirm: v schwingt beim Schütteln zwischen ≈ +3,8 und −6 m/s, danach ≈ −1,2 m/s bis zur Ruhe, dann 0.
+Das ist das bisherige Verhalten ohne Anschlag. Das Schütteln war vor allem eine Hin-und-her-Bewegung und kaum
+eine Drehung; die Regel greift erst ab 1990 °/s. Wiederholung mit schnellem Drehen nötig.
+
+**2. Versuch 08:12:59, 200 Hz, 7,9 s – bestanden.** Ruhig gehalten, schnell gedreht, abgelegt. Log:
+- `VEL rest start t_s=1.73`, `VEL rest end t_s=2.12` (Beginn der Bewegung),
+- `VEL saturated t_s=2.25 w_dps=1995 limit_dps=1990 (v = 0 until the next rest)`,
+- `VEL rest start t_s=7.49 n=2`, `VEL resume t_s=7.74 (rest confirmed)` (Bestätigung nach 0,25 s),
+- `VEL summary rests=2 attitude_uncertain=true`; kein Absturz (Crash-Puffer leer).
+
+Bildschirm: v = 0 bis 2,12 s, dann bis zum Anschlag (0,13 s) ein kleiner Ausschlag +0,07 / −0,28 m/s, ab 2,25 s
+flach 0 bis zum Ende. Kein Weglaufen nach unten.
+
+Wie in den Daten vom 25.11.: Beim Ablegen meldet die Lageprüfung `VEL attitude uncertain t_s=7.74
+angle_deg=144.4`, die Meldung „Lage des Sensors unsicher – kurz ganz ruhig ablegen“ erschien kurz und wurde von
+der Stoppmeldung (0,14 s später) ersetzt. Die Lage aus Roll/Pitch braucht nach dem Anschlag offenbar eine Weile,
+bis sie wieder stimmt.

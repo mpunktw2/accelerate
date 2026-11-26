@@ -751,7 +751,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         }
     }
 
-    /** Story 51: rests and the attitude check in the log; an uncertain attitude also on screen (rule 7). */
+    /** Story 51: rests, saturation and the attitude check in the log; an uncertain attitude also on screen (rule 7). */
     private fun onVelocityEvent(e: VelocityTracker.Event, tracker: VelocityTracker) {
         val rate = ui.rate.hz.toDouble()
         when (e) {
@@ -780,6 +780,15 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
                     Log.i(LOG_TAG, "message: cleared (attitude ok again)")
                 }
             }
+            is VelocityTracker.Event.Saturated -> Log.i(
+                LOG_TAG,
+                String.format(
+                    Locale.ROOT, "VEL saturated t_s=%.2f w_dps=%.0f limit_dps=%.0f (v = 0 until the next rest)",
+                    e.index / rate, e.dps, VelocityTracker.SATURATION_DPS,
+                ),
+            )
+            is VelocityTracker.Event.Resumed ->
+                Log.i(LOG_TAG, String.format(Locale.ROOT, "VEL resume t_s=%.2f (rest confirmed)", e.index / rate))
         }
     }
 

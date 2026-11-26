@@ -32,6 +32,8 @@ class VelocityEvaluation {
             var hump: Hump? = null
             var restStart = 0
             val attitude = ArrayList<String>()
+            val saturation = ArrayList<String>()
+            var minV = 0.0
             for ((i, r) in readings.withIndex()) {
                 val step = tracker.next(r)
                 for (e in step.events) {
@@ -43,8 +45,11 @@ class VelocityEvaluation {
                         }
                         is VelocityTracker.Event.AttitudeChanged ->
                             attitude += String.format(Locale.ROOT, "%.2f:%s", i.toDouble() / rate, if (e.uncertain) "UNSICHER" else "ok")
+                        is VelocityTracker.Event.Saturated -> saturation += String.format(Locale.ROOT, "%.2f", i.toDouble() / rate)
+                        is VelocityTracker.Event.Resumed -> saturation[saturation.size - 1] += String.format(Locale.ROOT, "-%.2f", i.toDouble() / rate)
                     }
                 }
+                if (step.v < minV) minV = step.v
                 val h = hump
                 if (h != null && step.v > h.peak) {
                     h.peak = step.v
@@ -52,7 +57,8 @@ class VelocityEvaluation {
                 }
             }
             val name = file.name.removePrefix("accelerate_").substringBefore("_hanteltraining")
-            println("== $name rate=$rate rests=${rests.size} attitude=${attitude.joinToString(" ")}")
+            println("== $name rate=$rate rests=${rests.size} attitude=${attitude.joinToString(" ")} " +
+                String.format(Locale.ROOT, "min_v=%.2f saturated=%s", minV, saturation.joinToString(" ")))
             for (r in rests) {
                 out.append(String.format(Locale.ROOT, "%s;ruhe;%.2f;%.2f;%.4f;%.1f;;\n", name, r.startS, r.durationS, r.gravityG, r.attitudeDeg))
             }

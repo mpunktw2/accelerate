@@ -18,6 +18,8 @@ import kotlin.math.sqrt
  * mean of a·u over the last rest (u = "up" from roll and pitch, [Attitude.up]). Before the first rest v = 0.
  * Attitude check: in a running rest the angle between u and the direction of a, both summed over the last
  * [REST_MIN_S], is compared with [ATTITUDE_MAX_DEG] (Story 51, deviation 2).
+ * Saturation (Story 51, addendum 4): once one gyro axis reaches [SATURATION_DPS], the attitude is no longer reliable;
+ * v = 0 from that value on, without integration, until the next confirmed rest.
  */
 class VelocityTracker(private val rateHz: Int) {
 
@@ -34,6 +36,12 @@ class VelocityTracker(private val rateHz: Int) {
 
         /** The attitude check changed its verdict at sample [index]. */
         class AttitudeChanged(val index: Int, val uncertain: Boolean, val angleDeg: Double) : Event()
+
+        /** One gyro axis reached [SATURATION_DPS] at sample [index] ([dps] = largest axis); v = 0 until the next rest. */
+        class Saturated(val index: Int, val dps: Double) : Event()
+
+        /** The rest confirmed at sample [index] ends a saturation: v is computed again. */
+        class Resumed(val index: Int) : Event()
     }
 
     /** Velocity of one sample and what happened at this sample (usually nothing). */
@@ -54,6 +62,7 @@ class VelocityTracker(private val rateHz: Int) {
     private var v = 0.0
     private var gravity: Double? = null
     private var inRest = false
+    private var saturated = false
     private var candidate = 0
     private var sumAu = 0.0
     private var sumA = ZERO
@@ -69,6 +78,11 @@ class VelocityTracker(private val rateHz: Int) {
         val au = a dot u
         val w = sqrt(reading.wx * reading.wx + reading.wy * reading.wy + reading.wz * reading.wz)
         val calm = w < REST_GYRO_DPS && abs(a.length - 1.0) < REST_ACCEL_G
+        val wAxis = maxOf(abs(reading.wx), abs(reading.wy), abs(reading.wz))
+        if (wAxis >= SATURATION_DPS && !saturated) {
+            saturated = true
+            events += Event.Saturated(index, wAxis)
+        }
         if (calm) {
             if (candidate == 0) {
                 sumAu = 0.0
@@ -96,8 +110,14 @@ class VelocityTracker(private val rateHz: Int) {
                 restCount++
                 events += Event.RestStart(index - candidate + 1)
             }
+            if (saturated) {
+                saturated = false
+                events += Event.Resumed(index)
+            }
             v = 0.0
             checkAttitude(events)
+        } else if (saturated) {
+            v = 0.0
         } else {
             val g = gravity
             if (g != null) v += (au - g) * STANDARD_GRAVITY / rateHz
@@ -133,6 +153,9 @@ class VelocityTracker(private val rateHz: Int) {
 
         /** Attitude check: largest accepted angle between u and the direction of a in a rest (°). */
         const val ATTITUDE_MAX_DEG = 10.0
+
+        /** Saturation: one gyro axis at or above this (°/s) makes v not computable until the next rest. */
+        const val SATURATION_DPS = 1990.0
 
         /** m/s² per g. */
         const val STANDARD_GRAVITY = 9.80665

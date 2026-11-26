@@ -14,7 +14,7 @@ class VelocityTrackerTest {
     private val g = VelocityTracker.STANDARD_GRAVITY
 
     /** Sensor flat (u = up = sensor Z): a = (ax, 0, az) in g, angular velocity [w] about X. */
-    private fun flat(az: Double, ax: Double = 0.0, w: Double = 0.0) = reading(0L, ax = ax, az = az, wx = w)
+    private fun flat(az: Double, ax: Double = 0.0, w: Double = 0.0, wz: Double = 0.0) = reading(0L, ax = ax, az = az, wx = w, wz = wz)
 
     private fun VelocityTracker.feed(n: Int, r: () -> at.wima.accelerate.sensor.SensorReading): List<VelocityTracker.Step> =
         List(n) { next(r()) }
@@ -97,6 +97,36 @@ class VelocityTrackerTest {
         assertEquals(0.40, end.durationS, 1e-9)
         assertEquals(1.02, end.gravityG, 1e-12)
         assertEquals(0.0, end.attitudeDeg, 1e-6)
+    }
+
+    @Test
+    fun saturationGivesZeroUntilTheNextRestThenNormal() {
+        val t = VelocityTracker(rate)
+        t.feed(50) { flat(1.0) }
+        val up = t.feed(10) { flat(1.5) }.last().v
+        assertTrue(up > 0.0)
+        // One axis just below the limit: still integrated
+        assertTrue(t.next(flat(1.5, wz = -1989.0)).v > up)
+        // One axis at the limit (negative counts too): v = 0 from this value on, one event
+        val sat = t.next(flat(1.5, wz = -1990.0))
+        assertEquals(0.0, sat.v, 0.0)
+        val satEvent = sat.events.single() as Event.Saturated
+        assertEquals(61, satEvent.index)
+        assertEquals(1990.0, satEvent.dps, 0.0)
+        // Moving on without rest, gyro low again: no integration, no further event
+        val after = t.feed(30) { flat(0.5) }
+        assertTrue(after.all { it.v == 0.0 && it.events.isEmpty() })
+        // Rest: the confirming value resumes
+        val rest = t.feed(25) { flat(1.0) }
+        assertTrue(rest.all { it.v == 0.0 })
+        val resumed = rest.last().events.filterIsInstance<Event.Resumed>().single()
+        assertEquals(2, t.restCount)
+        assertEquals(116, resumed.index)
+        // After the rest: normal integration again
+        val second = t.feed(5) { flat(1.3) }
+        assertEquals(5 * 0.3 * g / rate, second.last().v, 1e-9)
+        // Only the end of the rest, no further saturation event
+        assertTrue(second.flatMap { it.events }.single() is Event.RestEnd)
     }
 
     @Test

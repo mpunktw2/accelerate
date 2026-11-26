@@ -83,7 +83,8 @@ class CsvExportTest {
                 "Bandbreite (Register 0x1F);0x04",
                 "Kalibrierung;nicht verwendet",
                 "Geschwindigkeit;v senkrecht = Summe (a·u − g_Ruhe) · 9,80665 m/s² · Δt mit Δt = 1/Rate gewählt, " +
-                    "0 in jeder Ruhe und vor der ersten Ruhe, u aus Roll/Pitch (Z-Y-X), " +
+                    "0 in jeder Ruhe und vor der ersten Ruhe, 0 ab Drehrate ≥ 1990 °/s auf einer Achse bis zur nächsten Ruhe, " +
+                    "u aus Roll/Pitch (Z-Y-X), " +
                     "Ruhe = |w| < 100 °/s und ||a| − 1 g| < 0,10 g für mindestens 0,25 s, " +
                     "g_Ruhe = Mittel von a·u über die letzte Ruhe",
                 "Ende;Stopp",
