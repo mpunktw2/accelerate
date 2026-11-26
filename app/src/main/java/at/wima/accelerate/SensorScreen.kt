@@ -57,6 +57,7 @@ import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.View
 import at.wima.accelerate.measurement.curves
 import at.wima.accelerate.sensor.Attitude
+import at.wima.accelerate.sensor.RateSetup
 import at.wima.accelerate.sensor.SampleRate
 import at.wima.accelerate.sensor.SensorReading
 import at.wima.accelerate.sensor.StatsSnapshot
@@ -129,6 +130,8 @@ class ScreenActions(
     val onResetView: () -> Unit,
     val onSelectView: (View) -> Unit,
     val onSelectRate: (SampleRate) -> Unit,
+    /** TEMP Story 53: bandwidth code for 0x1F. */
+    val onSelectBandwidth: (Int) -> Unit,
     val onShare: () -> Unit,
 )
 
@@ -347,7 +350,10 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
             modifier = full,
         )
     }
-    if (ui.view == View.RAW) RateSelection(ui, actions)
+    if (ui.view == View.RAW) {
+        RateSelection(ui, actions)
+        BandwidthSelection(ui, actions)
+    }
     val curves = ui.view.curves
     if (curves.isEmpty()) return
     // Flexible space: the toggles sit at the bottom of the bar
@@ -398,6 +404,38 @@ private fun RateSelection(ui: UiState, actions: ScreenActions) {
             repeat(RATES_PER_ROW - row.size) { Spacer(modifier = Modifier.weight(1f)) }
         }
     }
+}
+
+/** TEMP Story 53 (branch mess-0x1f): choice of the bandwidth code 0x1F and the value read back; locked like the rate. */
+@Composable
+private fun BandwidthSelection(ui: UiState, actions: ScreenActions) {
+    val locked = ui.measuring || ui.calibrationRunning || ui.startPending || ui.phase == Phase.CONNECTING ||
+        ui.rateChangeRunning || ui.bandwidthChangeRunning
+    Spacer(modifier = Modifier.height(8.dp))
+    CurvesHeading("Bandbreite 0x1F (TEMP)")
+    for (row in RateSetup.BANDWIDTH_CODES.chunked(RATES_PER_ROW)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            for (code in row) {
+                ChoiceToggle(
+                    label = RateSetup.hex(code),
+                    selected = code == ui.bandwidth,
+                    enabled = !locked,
+                    onClick = { actions.onSelectBandwidth(code) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            repeat(RATES_PER_ROW - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+        }
+    }
+    val read = ui.bandwidthRead
+    val text = when {
+        ui.bandwidthChangeRunning -> "gelesen: …"
+        read != null -> "gelesen: ${RateSetup.hex(read)}"
+        ui.bandwidthReadTried -> "gelesen: nicht gelesen"
+        else -> "gelesen: $NO_VALUE"
+    }
+    val wrong = !ui.bandwidthChangeRunning && ui.bandwidthReadTried && read != ui.bandwidth
+    Text(text, style = if (wrong) MonoBold else MonoStyle, color = Anthracite)
 }
 
 /** "50 Hz", "50 Hz …" while setting, or with the reason when the sensor did not confirm it (R6). */

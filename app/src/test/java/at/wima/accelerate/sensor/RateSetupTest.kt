@@ -135,4 +135,69 @@ class RateSetupTest {
         assertNull(p.registerBefore)
         assertTrue(p.drainLog().any { it.contains("read_before") })
     }
+
+    // ------------------------------------------------------------------ TEMP Story 53: bandwidth 0x1F
+
+    @Test
+    fun connectWithBandwidthWritesAfterRateAndReadsBack() {
+        val p = RateSetup(SampleRate.HZ_200, onConnect = true, unlock = false, save = false, bandwidthCode = 0x00, bandwidthUnlock = false)
+        var a: Action? = p.start()
+        ack(p, a!!)
+        a = p.onReply(value(0x03, 0x06))
+        a = ack(p, a!!) // write rate
+        assertEquals(Step.READ_RATE, step(a))
+        ack(p, a!!)
+        a = p.onReply(value(0x03, 0x0B))
+        assertEquals(Step.WRITE_BANDWIDTH, step(a))
+        assertArrayEquals(SensorCommand.setBandwidth(0x00), (a as Action.Send).bytes)
+        a = ack(p, a)
+        assertEquals(Step.READ_BANDWIDTH, step(a))
+        ack(p, a!!)
+        assertEquals(RateResult.Confirmed(SampleRate.HZ_200), finished(p.onReply(value(0x1F, 0x00))))
+        assertEquals(0x00, p.bandwidth)
+        assertTrue(p.drainLog().any { it == "bandwidth reg=0x1F value=0x00 ok" })
+    }
+
+    @Test
+    fun bandwidthOnlyChangeHasNoRateStepsAndNoRateResult() {
+        val p = RateSetup(SampleRate.HZ_200, onConnect = false, bandwidthCode = 0x04, rateSteps = false, bandwidthUnlock = false)
+        var a: Action? = p.start()
+        assertEquals(Step.WRITE_BANDWIDTH, step(a))
+        a = ack(p, a!!)
+        assertEquals(Step.READ_BANDWIDTH, step(a))
+        ack(p, a!!)
+        assertNull(finished(p.onReply(value(0x1F, 0x04))))
+        assertEquals(0x04, p.bandwidth)
+    }
+
+    @Test
+    fun bandwidthUnlockComesBeforeWriteAndNoSaveIsSent() {
+        val p = RateSetup(SampleRate.HZ_200, onConnect = false, save = true, bandwidthCode = 0x00, rateSteps = false, bandwidthUnlock = true)
+        var a: Action? = p.start()
+        assertEquals(Step.UNLOCK_BANDWIDTH, step(a))
+        assertArrayEquals(SensorCommand.UNLOCK, (a as Action.Send).bytes)
+        a = ack(p, a)
+        assertEquals(Step.WRITE_BANDWIDTH, step(a))
+        a = ack(p, a!!)
+        assertEquals(Step.READ_BANDWIDTH, step(a))
+    }
+
+    @Test
+    fun bandwidthMismatchIsLoggedAndValueKept() {
+        val p = RateSetup(SampleRate.HZ_200, onConnect = false, bandwidthCode = 0x00, rateSteps = false, bandwidthUnlock = false)
+        var a = p.start()
+        a = ack(p, a)!!
+        ack(p, a)
+        assertNull(finished(p.onReply(value(0x1F, 0x04))))
+        assertEquals(0x04, p.bandwidth)
+        assertTrue(p.drainLog().any { it.contains("mismatch, written 0x00") })
+    }
+
+    @Test
+    fun rejectedBandwidthWriteStillReadsBack() {
+        val p = RateSetup(SampleRate.HZ_200, onConnect = false, bandwidthCode = 0x00, rateSteps = false, bandwidthUnlock = false)
+        var a = p.start()
+        a = p.onWriteResult((a as Action.Send).seq, false, "status=3")!!
+        assertEquals(Step.READ_BANDWIDTH, step(a))
+    }
 }

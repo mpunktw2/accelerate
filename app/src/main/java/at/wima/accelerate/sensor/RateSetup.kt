@@ -33,15 +33,22 @@ sealed class RateResult {
  * Sequence of commands for setting the rate, as a state machine; the BLE client executes the actions (one GATT
  * operation at a time) and reports confirmations, replies and deadlines. Pure Kotlin (pattern [ConnectRetry]).
  *
- * On connect: read rate before (log only) → (unlock) → write rate → (save) → read rate back → read bandwidth (log
- * only). On a change while connected: (unlock) → write rate → (save) → read rate back.
- * A failed rate step ends the rate part; reading the bandwidth still follows (R4). It always ends with [Action.Finished].
+ * On connect: read rate before (log only) → (unlock) → write rate → (save) → read rate back → [write bandwidth] →
+ * read bandwidth. On a change while connected: (unlock) → write rate → (save) → read rate back.
+ * TEMP (Story 53, branch mess-0x1f): with [bandwidth] the code is written to 0x1F before it is read back, never
+ * saved; with [rateSteps] false only the bandwidth is written and read back (change of the bandwidth alone).
+ * A failed rate step ends the rate part; the bandwidth steps still follow (R4). It always ends with [Action.Finished].
  */
 class RateSetup(
     private val rate: SampleRate,
     onConnect: Boolean,
     unlock: Boolean = RATE_UNLOCK,
     save: Boolean = RATE_SAVE,
+    /** TEMP Story 53: bandwidth code to write to 0x1F; null = only read. */
+    val bandwidthCode: Int? = null,
+    /** TEMP Story 53: false = bandwidth change only (no rate steps, [Action.Finished] without rate result). */
+    private val rateSteps: Boolean = true,
+    bandwidthUnlock: Boolean = BANDWIDTH_UNLOCK,
 ) {
     enum class Step(val key: String, val rateStep: Boolean) {
         READ_BEFORE("read_before", false),
@@ -49,6 +56,8 @@ class RateSetup(
         WRITE_RATE("write_rate", true),
         SAVE("save", true),
         READ_RATE("read_rate", true),
+        UNLOCK_BANDWIDTH("unlock_bandwidth", false),
+        WRITE_BANDWIDTH("write_bandwidth", false),
         READ_BANDWIDTH("read_bandwidth", false),
     }
 
@@ -62,16 +71,27 @@ class RateSetup(
         /** Wait for a 0x55 0x71 reply with start register [register], report it with [onReply]. */
         data class AwaitReply(val step: Step, val register: Int) : Action()
 
-        data class Finished(val result: RateResult) : Action()
+        /** [result] is null for a bandwidth change only (TEMP Story 53). */
+        data class Finished(val result: RateResult?) : Action()
+    }
+
+    init {
+        require(rateSteps || bandwidthCode != null) { "a setup without rate steps needs a bandwidth code" }
     }
 
     private val steps: List<Step> = buildList {
-        if (onConnect) add(Step.READ_BEFORE)
-        if (unlock) add(Step.UNLOCK)
-        add(Step.WRITE_RATE)
-        if (save) add(Step.SAVE)
-        add(Step.READ_RATE)
-        if (onConnect) add(Step.READ_BANDWIDTH)
+        if (rateSteps) {
+            if (onConnect) add(Step.READ_BEFORE)
+            if (unlock) add(Step.UNLOCK)
+            add(Step.WRITE_RATE)
+            if (save) add(Step.SAVE)
+            add(Step.READ_RATE)
+        }
+        if (bandwidthCode != null) {
+            if (bandwidthUnlock) add(Step.UNLOCK_BANDWIDTH)
+            add(Step.WRITE_BANDWIDTH)
+        }
+        if (onConnect || bandwidthCode != null) add(Step.READ_BANDWIDTH)
     }
     private var index = 0
     private var seq = 0
@@ -84,7 +104,7 @@ class RateSetup(
     var registerBefore: Int? = null
         private set
 
-    /** Bandwidth register read after setting the rate (log only), null when not read. */
+    /** Bandwidth register as read back (after writing it, TEMP Story 53), null when not read. */
     var bandwidth: Int? = null
         private set
 
@@ -171,9 +191,14 @@ class RateSetup(
             }
             Step.READ_BANDWIDTH -> {
                 bandwidth = value
-                logLines += "bandwidth reg=${hex(SensorCommand.REG_BANDWIDTH)} value=${hex(value)}"
+                val check = when (bandwidthCode) {
+                    null -> ""
+                    value -> " ok"
+                    else -> " mismatch, written ${hex(bandwidthCode)}"
+                }
+                logLines += "bandwidth reg=${hex(SensorCommand.REG_BANDWIDTH)} value=${hex(value)}$check"
             }
-            Step.UNLOCK, Step.WRITE_RATE, Step.SAVE -> Unit // no reply expected
+            Step.UNLOCK, Step.WRITE_RATE, Step.SAVE, Step.UNLOCK_BANDWIDTH, Step.WRITE_BANDWIDTH -> Unit // no reply expected
         }
         return next()
     }
@@ -195,6 +220,7 @@ class RateSetup(
 
     private fun actionForCurrent(): Action {
         if (index >= steps.size) {
+            if (!rateSteps) return Action.Finished(null)
             val r = result ?: RateResult.NotConfirmed(rate, RateResult.Reason.NO_REPLY, "no read-back")
             return Action.Finished(r)
         }
@@ -215,9 +241,20 @@ class RateSetup(
         Step.WRITE_RATE -> SensorCommand.setRate(rate)
         Step.SAVE -> SensorCommand.SAVE
         Step.READ_BANDWIDTH -> SensorCommand.readRegister(SensorCommand.REG_BANDWIDTH)
+        Step.UNLOCK_BANDWIDTH -> SensorCommand.UNLOCK
+        Step.WRITE_BANDWIDTH -> SensorCommand.setBandwidth(requireNotNull(bandwidthCode))
     }
 
     companion object {
+        /** TEMP Story 53: unlock (FF AA 69 88 B5) before writing 0x1F; never saved. */
+        const val BANDWIDTH_UNLOCK = false
+
+        /** TEMP Story 53: bandwidth codes to choose from (WitMotion standard protocol: 0x00 = 256 Hz … 0x06 = 5 Hz). */
+        val BANDWIDTH_CODES: List<Int> = (0x00..0x06).toList()
+
+        /** TEMP Story 53: bandwidth written on connect after the app starts (value the sensor had before). */
+        const val BANDWIDTH_START = 0x04
+
         /** Unlock (FF AA 69 88 B5) before writing; set by the experiment (Story 47, V5). */
         const val RATE_UNLOCK = false
 

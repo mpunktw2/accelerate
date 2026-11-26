@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
             onResetView = viewModel::resetView,
             onSelectView = viewModel::selectView,
             onSelectRate = viewModel::selectRate,
+            onSelectBandwidth = viewModel::selectBandwidth,
             onShare = viewModel::shareMeasurement,
         )
         setContent {

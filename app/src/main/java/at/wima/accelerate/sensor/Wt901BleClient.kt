@@ -48,6 +48,9 @@ class Wt901BleClient(
         /** Result of [changeRate] while connected. */
         fun onRateChanged(result: RateResult)
 
+        /** TEMP Story 53: result of [changeBandwidth]; [bandwidthRegister] as read back, null when not read. */
+        fun onBandwidthChanged(code: Int, bandwidthRegister: Int?)
+
         /** One notification with its receive time (SystemClock.elapsedRealtimeNanos()). */
         fun onNotification(bytes: ByteArray, timestampNanos: Long)
 
@@ -75,6 +78,7 @@ class Wt901BleClient(
 
     // Story 47: setting the rate
     private var connectRate = SampleRate.FIRST_START
+    private var connectBandwidth = RateSetup.BANDWIDTH_START
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     private var rateSetup: RateSetup? = null
     private var writeInFlight = false
@@ -92,9 +96,9 @@ class Wt901BleClient(
 
     /**
      * Starts scan and connection. [connectionId] numbers the log lines; [tapNanos] is the time of the tap;
-     * [rate] is written to the sensor after the notifications are on.
+     * [rate] and (TEMP Story 53) the bandwidth code [bandwidth] are written to the sensor after the notifications are on.
      */
-    fun connect(connectionId: Int, tapNanos: Long, rate: SampleRate) {
+    fun connect(connectionId: Int, tapNanos: Long, rate: SampleRate, bandwidth: Int) {
         if (state != State.IDLE) {
             log("connect requested in state $state, closing previous connection first")
             closeNow("new connect")
@@ -102,6 +106,7 @@ class Wt901BleClient(
         this.connectionId = connectionId
         this.tapNanos = tapNanos
         connectRate = rate
+        connectBandwidth = bandwidth
         seenOtherDevices.clear()
         notificationsBeforeSetupComplete = 0
         device = null
@@ -181,6 +186,31 @@ class Wt901BleClient(
             return true
         }
         val setup = RateSetup(rate, onConnect = false)
+        rateSetup = setup
+        execute(setup, setup.start())
+        return true
+    }
+
+    /**
+     * TEMP Story 53: writes bandwidth [code] to 0x1F while connected (never saved) and reads it back; the result
+     * comes with [Listener.onBandwidthChanged]. Returns false (logged) when not connected or a change is running.
+     */
+    fun changeBandwidth(code: Int): Boolean {
+        if (state != State.CONNECTED) {
+            log("bandwidth change to ${RateSetup.hex(code)} refused, state $state")
+            return false
+        }
+        if (rateSetup != null) {
+            log("bandwidth change to ${RateSetup.hex(code)} refused, a rate or bandwidth change is running")
+            return false
+        }
+        log("bandwidth change to ${RateSetup.hex(code)} (unlock=${RateSetup.BANDWIDTH_UNLOCK}, save=false)")
+        if (writeCharacteristic == null) {
+            log("bandwidth not set: no write characteristic")
+            listener.onBandwidthChanged(code, null)
+            return true
+        }
+        val setup = RateSetup(connectRate, onConnect = false, bandwidthCode = code, rateSteps = false)
         rateSetup = setup
         execute(setup, setup.start())
         return true
@@ -486,11 +516,12 @@ class Wt901BleClient(
         state = State.CONFIGURING
         listener.onSetupStep(SetupStep.CONFIGURING)
         log("setting rate ${connectRate.hz} Hz (register ${RateSetup.hex(connectRate.register)}, unlock=${RateSetup.RATE_UNLOCK}, save=${RateSetup.RATE_SAVE})")
+        log("setting bandwidth ${RateSetup.hex(connectBandwidth)} (unlock=${RateSetup.BANDWIDTH_UNLOCK}, save=false)")
         if (writeCharacteristic == null) {
             finishConfiguring(noWriteAccess(connectRate), null)
             return
         }
-        val setup = RateSetup(connectRate, onConnect = true)
+        val setup = RateSetup(connectRate, onConnect = true, bandwidthCode = connectBandwidth)
         rateSetup = setup
         execute(setup, setup.start())
     }
@@ -522,10 +553,11 @@ class Wt901BleClient(
             is RateSetup.Action.Finished -> {
                 rateSetup = null
                 pendingSend = null
-                if (state == State.CONFIGURING) {
-                    finishConfiguring(action.result, setup.bandwidth)
-                } else {
-                    reportRateChange(action.result)
+                val result = action.result
+                when {
+                    result == null -> reportBandwidthChange(setup)
+                    state == State.CONFIGURING -> finishConfiguring(result, setup.bandwidth)
+                    else -> reportRateChange(result)
                 }
             }
         }
@@ -588,6 +620,13 @@ class Wt901BleClient(
         handler.removeCallbacks(configTimeout)
         log("rate change result ${describe(result)}")
         listener.onRateChanged(result)
+    }
+
+    private fun reportBandwidthChange(setup: RateSetup) {
+        handler.removeCallbacks(configTimeout)
+        val code = requireNotNull(setup.bandwidthCode) { "bandwidth setup without code" }
+        log("bandwidth change result written=${RateSetup.hex(code)} read=${setup.bandwidth?.let { RateSetup.hex(it) } ?: "not_read"}")
+        listener.onBandwidthChanged(code, setup.bandwidth)
     }
 
     private fun describe(r: RateResult): String = when (r) {
@@ -706,13 +745,13 @@ class Wt901BleClient(
         /** German text of a GATT/HCI status code for the screen, always with the number. */
         fun statusDe(status: Int): String = when (status) {
             0 -> "Status 0"
-            8 -> "Status 8: Zeitüberschreitung der Verbindung"
+            8 -> "Status 8: ZeitÃ¼berschreitung der Verbindung"
             19 -> "Status 19: vom Sensor beendet"
             22 -> "Status 22: vom Handy beendet"
             34 -> "Status 34: Sensor antwortet nicht"
             62 -> "Status 62: Aufbau fehlgeschlagen"
             133 -> "Status 133: allgemeiner Bluetooth-Fehler"
-            147 -> "Status 147: Zeitüberschreitung beim Aufbau"
+            147 -> "Status 147: ZeitÃ¼berschreitung beim Aufbau"
             else -> "Status $status"
         }
     }

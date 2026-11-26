@@ -88,6 +88,14 @@ data class UiState(
     val rateState: RateState = RateState.NotConnected,
     /** A rate change is being written while connected. */
     val rateChangeRunning: Boolean = false,
+    /** TEMP Story 53: selected bandwidth code for 0x1F (not saved; written on connect and on change). */
+    val bandwidth: Int = RateSetup.BANDWIDTH_START,
+    /** TEMP Story 53: 0x1F as read back last; null when not read (yet). */
+    val bandwidthRead: Int? = null,
+    /** TEMP Story 53: true once a read-back was attempted (distinguishes "not read yet" from "not read"). */
+    val bandwidthReadTried: Boolean = false,
+    /** TEMP Story 53: a bandwidth change is being written while connected. */
+    val bandwidthChangeRunning: Boolean = false,
     /** Story 50: a stopped measurement with a rate (>= 2 samples) can be shared. */
     val shareAvailable: Boolean = false,
     /** The CSV file is being written in the background. */
@@ -159,7 +167,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     /** Head values of [recording] for the CSV export, fixed at start (end text at stop), Story 50. */
     private var exportInfo: ExportInfo? = null
 
-    /** Bandwidth register 0x1F as read when the current connection was set up; null when not read. */
+    /** Bandwidth register 0x1F as read back last (on connect or after a change, TEMP Story 53); null when not read. */
     private var bandwidthRegister: Int? = null
 
     /** Writes the CSV file off the main thread (Story 50). */
@@ -222,6 +230,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         loadDisplay()
         loadView()
         loadRate()
+        Log.i(LOG_TAG, "BW start ${RateSetup.hex(ui.bandwidth)} (TEMP Story 53, not saved, written on connect)")
         // Story 62: after view and display, which decide whether and how the measurement is shown
         loadLastMeasurement()
     }
@@ -241,7 +250,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         ui = ui.copy(lastReading = null, stats = null)
         setStatus(Phase.CONNECTING, ConnectionStatus.scanning())
         ui = ui.copy(rateState = RateState.Pending)
-        client.connect(connectionId, tapNanos, ui.rate)
+        client.connect(connectionId, tapNanos, ui.rate, ui.bandwidth)
     }
 
     fun disconnectByUser() {
@@ -309,7 +318,9 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
 
     override fun onConnected(rate: RateResult, bandwidthRegister: Int?) {
         this.bandwidthRegister = bandwidthRegister
+        ui = ui.copy(bandwidthRead = bandwidthRegister, bandwidthReadTried = true)
         applyRateResult(rate)
+        checkBandwidth(ui.bandwidth, bandwidthRegister)
         val now = SystemClock.elapsedRealtimeNanos()
         stats = SampleStatistics(now)
         lastRawReading = null
@@ -960,6 +971,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         if (phase == Phase.IDLE && (ui.rateState != RateState.NotConnected || ui.rateChangeRunning)) {
             ui = ui.copy(rateState = RateState.NotConnected, rateChangeRunning = false)
         }
+        if (phase == Phase.IDLE && ui.bandwidthChangeRunning) ui = ui.copy(bandwidthChangeRunning = false)
         if (phase == ui.phase && status == ui.status && disconnects == ui.disconnects) return
         Log.i(LOG_TAG, "status: ${status.logText}")
         ui = ui.copy(phase = phase, status = status, disconnects = disconnects)
@@ -995,7 +1007,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             procedure != null -> "calibrating"
             startPending -> "start_pending"
             ui.phase == Phase.CONNECTING -> "connecting"
-            ui.rateChangeRunning -> "change_running"
+            ui.rateChangeRunning || ui.bandwidthChangeRunning -> "change_running"
             else -> null
         }
         if (reason != null) {
@@ -1032,6 +1044,49 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val fresh = SampleStatistics(now)
         stats = fresh
         ui = ui.copy(stats = fresh.snapshot(now))
+    }
+
+    // ------------------------------------------------------------------ bandwidth 0x1F (TEMP Story 53)
+
+    /** Bandwidth code chosen in "Rohwerte": not saved; written to the sensor at once when connected, else on connect. */
+    fun selectBandwidth(code: Int) {
+        val reason = when {
+            ui.measuring -> "measuring"
+            procedure != null -> "calibrating"
+            startPending -> "start_pending"
+            ui.phase == Phase.CONNECTING -> "connecting"
+            ui.rateChangeRunning || ui.bandwidthChangeRunning -> "change_running"
+            else -> null
+        }
+        if (reason != null) {
+            Log.i(LOG_TAG, "BW select ${RateSetup.hex(code)} ignored reason=$reason")
+            return
+        }
+        Log.i(LOG_TAG, "BW select ${RateSetup.hex(code)} phase=${ui.phase}")
+        ui = ui.copy(bandwidth = code, message = null)
+        if (ui.phase == Phase.CONNECTED && client.changeBandwidth(code)) {
+            ui = ui.copy(bandwidthChangeRunning = true)
+        }
+    }
+
+    override fun onBandwidthChanged(code: Int, bandwidthRegister: Int?) {
+        this.bandwidthRegister = bandwidthRegister
+        ui = ui.copy(bandwidthChangeRunning = false, bandwidthRead = bandwidthRegister, bandwidthReadTried = true)
+        checkBandwidth(code, bandwidthRegister)
+    }
+
+    /** Read-back differs from the written code or is missing: message on screen (no silent path). */
+    private fun checkBandwidth(code: Int, read: Int?) {
+        val text = when (read) {
+            code -> {
+                Log.i(LOG_TAG, "BW confirmed ${RateSetup.hex(code)}")
+                return
+            }
+            null -> "Bandbreite ${RateSetup.hex(code)} nicht bestätigt – 0x1F nicht gelesen"
+            else -> "Bandbreite ${RateSetup.hex(code)} nicht übernommen – Sensor liefert ${RateSetup.hex(read)}"
+        }
+        ui = ui.copy(message = UiMessage.error(text))
+        logMessage(ui.message)
     }
 
     /** Shows the result of setting the rate: state for "Rate gewählt" and, when not confirmed, a message (R5). */
@@ -1143,16 +1198,14 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         class Failed(val detail: String, override val log: List<String>) : WriteResult()
     }
 
-    /** Background thread: empty the share folder, write the file. No UI state and no logging here. */
+    /** Background thread: write the file (folder not emptied, TEMP Story 53). No UI state and no logging here. */
     private fun writeShareFile(dir: File, name: String, info: ExportInfo, rec: Recording): WriteResult {
         val log = ArrayList<String>()
         val t0 = SystemClock.elapsedRealtime()
         return try {
             if (!dir.isDirectory && !dir.mkdirs()) return WriteResult.Failed("folder not created: ${dir.path}", log)
-            for (old in dir.listFiles().orEmpty()) {
-                val deleted = old.delete()
-                log += "SHARE cleanup ${old.name} deleted=$deleted"
-            }
+            // TEMP Story 53 (branch mess-0x1f): the folder is not emptied, all shared CSVs stay for fetching
+            log += "SHARE cleanup skipped (TEMP Story 53), files in folder=${dir.listFiles().orEmpty().size}"
             val file = File(dir, name)
             val csv = BufferedWriter(OutputStreamWriter(FileOutputStream(file), Charsets.UTF_8), WRITE_BUFFER)
                 .use { CsvExport.write(it, info, rec) }
