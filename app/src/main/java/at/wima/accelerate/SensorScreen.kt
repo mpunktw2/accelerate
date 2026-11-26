@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import at.wima.accelerate.MainActivity.Companion.LOG_TAG
 import at.wima.accelerate.chart.AccelChart
+import at.wima.accelerate.chart.HintLine
+import at.wima.accelerate.chart.YAxis
 import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.JumpDetector
 import at.wima.accelerate.measurement.JumpTable
@@ -165,7 +167,12 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionLabel: String, actio
                         version = ui.chartVersion,
                         visible = ui.visible,
                         viewport = ui.viewport,
-                        yRange = ui.yRange,
+                        // Story 53, addendum 5: room for the drop phase (h0) above lower jumps
+                        yRange = if (ui.view == View.JUMP && ui.jumps.isNotEmpty()) {
+                            ui.yRange.union(YAxis.forData(0.0, JumpDetector.JUMP_DROP_HEIGHT_CM))
+                        } else {
+                            ui.yRange
+                        },
                         yTitle = stringResource(
                             when (ui.view) {
                                 View.BARBELL -> R.string.axis_velocity
@@ -181,6 +188,12 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionLabel: String, actio
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 8.dp),
+                        // Story 53, addendum 5: indicated drop from the box before each first landing
+                        hints = if (ui.view == View.JUMP) {
+                            ui.jumps.map { HintLine(Curve.S, JumpDetector.dropPhase(it.landing1S)) }
+                        } else {
+                            emptyList()
+                        },
                     )
                     View.RAW -> RawValuesView(ui, Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp))
                 }

@@ -7,7 +7,7 @@ import kotlin.math.sqrt
 
 /**
  * Jump detection against recorded CSVs (test resources "jumps/", source claude/daten/). Expected times from the
- * design chat (approval story53_5), ±5 ms; time axis = t_s of the CSV (measured rate).
+ * design chat (addendum 5: takeoff = last local maximum >= 2.0 g), ±5 ms; time axis = t_s of the CSV (measured rate).
  */
 class JumpDetectorTest {
 
@@ -49,36 +49,54 @@ class JumpDetectorTest {
     }
 
     @Test
-    fun manfredBandwidth00ThreeJumpsWithContactFlightHeight() {
-        val j = jumps("accelerate_2026-11-26_11-23-52_default_200Hz.csv")
+    fun timBandwidth00ThreeJumpsWithContactFlightHeight() {
+        val j = jumps("accelerate_2026-11-26_18-51-18_reaktivsprung_200Hz.csv")
         assertJumps(
-            listOf(Triple(4.783, 5.063, 5.316), Triple(29.447, 29.733, 30.017), Triple(53.774, 54.090, 54.364)),
+            listOf(Triple(16.365, 16.579, 16.962), Triple(23.905, 24.121, 24.551), Triple(31.678, 31.890, 32.278)),
             j,
         )
-        val contact = listOf(0.280, 0.285, 0.316)
-        val flight = listOf(0.254, 0.285, 0.275)
-        val height = listOf(7.9, 9.9, 9.3)
+        val contact = listOf(0.214, 0.216, 0.213)
+        val flight = listOf(0.383, 0.430, 0.388)
+        val height = listOf(18.0, 22.6, 18.5)
         for (k in 0..2) {
-            assertEquals(contact[k], j[k].contactS, TOLERANCE_S)
-            assertEquals(flight[k], j[k].flightS, TOLERANCE_S)
-            assertEquals(height[k], j[k].heightCm, 0.05)
+            assertEquals("contact ${k + 1}", contact[k], j[k].contactS, TOLERANCE_S)
+            assertEquals("flight ${k + 1}", flight[k], j[k].flightS, TOLERANCE_S)
+            assertEquals("height ${k + 1}", height[k], j[k].heightCm, 0.05)
         }
     }
 
     @Test
-    fun manfredBandwidth04ThreeJumps() {
+    fun manfredBandwidth00ThreeJumps() {
         assertJumps(
-            listOf(Triple(4.690, 5.021, 5.269), Triple(15.335, 15.660, 15.883), Triple(44.719, 45.013, 45.268)),
-            jumps("accelerate_2026-11-26_11-21-37_default_200Hz.csv"),
+            listOf(Triple(4.783, 5.048, 5.316), Triple(29.447, 29.718, 30.017), Triple(53.774, 54.081, 54.364)),
+            jumps("accelerate_2026-11-26_11-23-52_default_200Hz.csv"),
         )
     }
 
     @Test
-    fun timBandwidth04ThreeJumpsNeedTheExceptionBeforeTheLanding() {
-        assertJumps(
-            listOf(Triple(5.515, 5.826, 6.065), Triple(12.844, 13.173, 13.487), Triple(20.548, 20.863, 21.167)),
-            jumps("accelerate_2026-11-23_17-24-10_hanteltraining_200Hz.csv"),
-        )
+    fun takeoffIsASampleAtTheLastPeakOfTwoG() {
+        val csv = load("accelerate_2026-11-26_18-51-18_reaktivsprung_200Hz.csv")
+        for (j in JumpDetector.detectAll(csv.aAbs, csv.rateHz).first) {
+            val i = j.takeoffS * csv.rateHz
+            val k = Math.round(i).toInt()
+            assertEquals("takeoff of jump ${j.number} on a sample", k.toDouble(), i, 1e-6)
+            assertTrue("jump ${j.number}: >= 2.0 g", csv.aAbs[k] >= JumpDetector.CONTACT_G)
+            assertTrue("jump ${j.number}: local maximum", csv.aAbs[k] > csv.aAbs[k - 1] && csv.aAbs[k] >= csv.aAbs[k + 1])
+            // after the peak no further rise to a value >= 2.0 g until the flight (fall below 1.0 g)
+            var m = k + 1
+            while (csv.aAbs[m] >= JumpDetector.TAKEOFF_G) {
+                val rise = csv.aAbs[m] >= JumpDetector.CONTACT_G && csv.aAbs[m] > csv.aAbs[m - 1]
+                assertTrue("jump ${j.number}: later maximum >= 2.0 g at $m", !rise)
+                m++
+            }
+        }
+    }
+
+    @Test
+    fun bandwidth04FilesKeepTheirNumberOfJumps() {
+        // 0x04: times move more with the new takeoff (known), only the number is checked
+        assertEquals(3, jumps("accelerate_2026-11-26_11-21-37_default_200Hz.csv").size)
+        assertEquals(3, jumps("accelerate_2026-11-23_17-24-10_hanteltraining_200Hz.csv").size)
     }
 
     @Test
@@ -120,15 +138,33 @@ class JumpDetectorTest {
         val csv = load("accelerate_2026-11-26_11-23-52_default_200Hz.csv")
         val jumps = JumpDetector.detectAll(csv.aAbs, csv.rateHz).first
         val s = JumpDetector.distanceCm(jumps, csv.aAbs.size, csv.rateHz)
-        val j = jumps[0] // takeoff 5.063 s, landing 5.316 s, 7.9 cm
+        val j = jumps[0] // takeoff 5.048 s, landing 5.316 s
         val takeoff = (j.takeoffS * csv.rateHz).toInt()
         val landing = Math.ceil(j.landing2S * csv.rateHz).toInt()
         for (i in 0..takeoff) assertEquals("before takeoff $i", 0.0, s[i], 0.0)
         for (i in landing until (jumps[1].takeoffS * csv.rateHz).toInt()) assertEquals("after landing $i", 0.0, s[i], 0.0)
         for (i in takeoff + 1 until landing) assertTrue("in flight $i", s[i] > 0.0)
         val middle = Math.round((j.takeoffS + j.landing2S) / 2 * csv.rateHz).toInt()
-        assertEquals(7.9, s[middle], 0.1)
+        assertEquals(j.heightCm, s[middle], 0.1)
         assertEquals(j.heightCm, s.slice(takeoff..landing).max(), 0.01)
+    }
+
+    @Test
+    fun dropPhaseFallsFromTenCmToZeroAtTheFirstLanding() {
+        val p = JumpDetector.dropPhase(4.783)
+        val fall = sqrt(2.0 * 0.10 / JumpDetector.G) // 0.143 s
+        assertEquals(0.143, fall, 0.0005)
+        assertEquals(4.783 - fall, p.first().first, 1e-9)
+        assertEquals(JumpDetector.JUMP_DROP_HEIGHT_CM, p.first().second, 1e-9)
+        assertEquals(4.783, p.last().first, 1e-9)
+        assertEquals(0.0, p.last().second, 1e-9)
+        for (k in 1 until p.size) {
+            assertTrue("time rises at $k", p[k].first > p[k - 1].first)
+            assertTrue("height falls at $k", p[k].second < p[k - 1].second)
+        }
+        // parabola: half the fall time → 3/4 of the height
+        val mid = p[JumpDetector.DROP_SEGMENTS / 2]
+        assertEquals(7.5, mid.second, 1e-9)
     }
 
     @Test

@@ -241,3 +241,75 @@ Meldezeile unverändert.
   Hintergrund).
 - **Offen (Manfred heute Abend):** Scrollen mit mehr als 5 Sprüngen und Sprung nach oben bei einem neuen Sprung –
   geht nur mit echten Sprüngen.
+
+## Nachtrag 5: Absprung am letzten Maximum, Down-Phase in „Distanz“ (26.11.2026, Version 59)
+
+Design-Chat 26.11.2026 (Zeitlupenvideo Tim, 240 Bilder/s): Der Fuß hebt auf der Spitze des letzten kurzen
+Ausschlags ab. Version 58 war schon committet, deshalb **Version 59**.
+
+### Änderungen
+
+| Datei | Änderung |
+|---|---|
+| `measurement/JumpDetector.kt` | A: Gemeldeter Absprung = letztes lokales Maximum von |a| ≥ 2,0 g vor dem Flug (Abtastzeitpunkt, ohne Interpolation): vom letzten Wert ≥ 2,0 g zurück die steigende Flanke hinauf. Das Unterschreiten von 1,0 g bleibt die Bedingung für den Flugbeginn: Flug-Median und Prüfung 0,10–0,80 s laufen wie bisher ab dem Unterschreiten; Kontakt, Flug, Höhe und Parabel ab dem neuen Absprung. B: `JUMP_DROP_HEIGHT_CM = 10.0`, `dropPhase(landing)`: s(τ) = h0 − g/2 · τ² von 10 cm bis 0 genau zur ersten Landung, Fallzeit 0,143 s, 20 Teilstücke |
+| `chart/AccelChart.kt` | `HintLine` (Andeutungslinie): in der Farbe der Kurve mit 40 % Deckkraft, nicht gestrichelt |
+| `SensorScreen.kt` | Reaktivsprung: je Sprung eine Down-Phase vor der ersten Landung (aus `ui.jumps`, also live erst mit dem Sprung, nach dem Stopp/Wiederherstellen aus der Neuberechnung). y-Achse reicht bei vorhandenen Sprüngen mindestens bis 11 cm (10 cm + Rand), damit die Down-Phase bei niedrigen Sprüngen (z. B. 8,8 cm) oben nicht abgeschnitten wird |
+| `app/build.gradle.kts` | Version 59 |
+| Test-Ressource | `jumps/accelerate_2026-11-26_18-51-18_reaktivsprung_200Hz.csv` (Tim, 0x00) |
+
+Nicht geändert: Tabelle, Meldezeile, Log-Format, CSV (`s_cm` bleibt die gemessene Größe, 0 vor der ersten
+Landung). Bodenkontakt bleibt flach auf 0.
+
+### Tests
+
+231 Tests, 0 Fehler. `JumpDetectorTest`:
+- Tim 18-51-18 (0x00): Zeiten, Kontakt, Flug, Höhe – getroffen.
+- Manfred 11-23-52 (0x00): Zeiten – getroffen.
+- Absprung liegt auf einem Abtastwert, ist lokales Maximum ≥ 2,0 g, danach bis zum Flug kein neues Maximum ≥ 2,0 g.
+- 0x04-Dateien (11-21-37, Tim 17-24-10): je 3 Sprünge (nur Anzahl). Ruhe und Klopfen: 0.
+- Down-Phase: beginnt 0,143 s vor der Landung bei 10 cm, endet bei 0 genau zur Landung, fällt stetig, halbe Fallzeit
+  = 7,5 cm.
+- Distanz: 0 außerhalb des Flugs, Maximum = Höhe.
+
+Ergebnisse (Zeiten in s, Sollwerte ±5 ms):
+
+| Datei | Sprünge | Landung / Absprung / Landung | Kontakt / Flug / Höhe |
+|---|---|---|---|
+| 18-51-18 (Tim, 0x00) | 3 | 16,365/16,579/16,962 · 23,905/24,121/24,551 · 31,678/31,890/32,278 | 214/216/212 ms · 383/429/388 ms · 18,0/22,6/18,5 cm |
+| 11-23-52 (Manfred, 0x00) | 3 | 4,783/5,048/5,316 · 29,447/29,718/30,017 · 53,774/54,080/54,364 | 265/270/307 ms · 269/300/284 ms · 8,9/11,0/9,9 cm |
+| 11-21-37 (0x04) | 3 | 4,690/4,975/5,269 · 15,335/15,588/15,883 · 44,719/44,998/45,268 | – |
+| 17-24-10 (Tim, 0x04) | 3 | 5,515/5,789/6,065 · 12,844/13,135/13,487 · 20,548/20,834/21,167 | – |
+| Ruhe, Klopfen (4 Dateien) | 0 | – | – |
+
+Tim Sprung 2: Kontakt 216 ms, Flug 429 ms (Soll 430, innerhalb ±5 ms); Sprung 3 Kontakt 212 ms (Soll 213).
+
+### Abnahme 5 neu gerechnet (12-28-09, gemessene Rate 198,715 Hz)
+
+| Sprung | Landung | Absprung | Landung | Kontakt | Flug | Höhe |
+|---|---|---|---|---|---|---|
+| 1 | 6,901 s | 7,231 s | 7,519 s | 330 ms | 287 ms | 10,1 cm |
+| 2 | 31,659 s | 31,996 s | 32,281 s | 337 ms | 286 ms | 10,0 cm |
+| 3 | 56,253 s | 56,558 s | 56,892 s | 306 ms | 334 ms | 13,7 cm |
+
+Vorher (Version 58): Kontakt 348/357/320 ms, Flug 269/266/320 ms, Höhe 8,9/8,7/12,6 cm. Der Absprung liegt 14–19 ms
+früher; Kontakt kürzer, Flug und Höhe größer um denselben Betrag.
+
+### Prüfung am S20 (26.11.2026, 19:28)
+
+- Version 59 installiert, App gestartet: letzte Messung (Tim 18-51-18) wiederhergestellt,
+  `JUMP recompute reason=restore rate_hz=198.869 n=8192 jumps=3 rejected=4`, Sprünge wie in der Tabelle oben
+  (16,579 / 24,121 / 31,890 s).
+- Bildschirm war zunächst aus (Screenshot schwarz); Manfred hat ihn eingeschaltet und um 19:31 eine neue Messung
+  gemacht (31,2 s, 6208 Werte, gemessen 198,751 Hz). Live: `JUMP n=1 land_s=4.056 takeoff_s=4.205 land2_s=4.442`
+  (Kontakt 149 ms, Flug 237 ms, 6,9 cm); nach dem Stopp neu gerechnet: Landung 4,081 s, Absprung 4,231 s, Landung
+  4,470 s, Kontakt 150 ms, Flug 239 ms, 7,0 cm. Zwei Landungen ohne gültigen Sprung verworfen (2,102 s, 9,565 s).
+- Screenshot 19:33 (Kurve auf ≈ 3,2–5,2 s gezoomt): hellblaue Down-Phase von 10 cm (≈ 3,94 s) auf 0 genau bei der
+  ersten Landung (≈ 4,08 s), danach flach auf 0 (Bodenkontakt), dunkelblaue Parabel bis 7,0 cm, wieder 0 ab der
+  Landung. y-Achse bis über 10 cm, die Down-Phase ist nicht abgeschnitten. Tabelle: 1 · 150 · 239 · 7,0. Down-Phase
+  nicht beschriftet.
+- **Nicht geprüft:** dass die Down-Phase live mit dem Sprung erscheint (kein Screenshot während der Messung).
+- Keine Abstürze (`logcat -b crash` leer).
+
+### Abnahme Nachtrag 5
+
+Manfred, 26.11.2026: Abnahme ok. Commit durch Manfred.

@@ -32,6 +32,7 @@ import java.util.Locale
  * (Story 58); axis titles [yTitle] and [xTitle] come from strings.xml.
  * Gestures (only when [gesturesEnabled]): pinch = zoom in time, one finger = pan in time, double tap = all.
  * [version] changes whenever the recording or the view changes, so the chart is redrawn.
+ * [hints] are drawn lighter in the colour of their curve (only an indication, e.g. the drop phase, Story 53, addendum 5).
  */
 @Composable
 fun AccelChart(
@@ -47,6 +48,7 @@ fun AccelChart(
     onPan: (deltaS: Double) -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
+    hints: List<HintLine> = emptyList(),
 ) {
     val textMeasurer = rememberTextMeasurer()
     val currentViewport by rememberUpdatedState(viewport)
@@ -135,6 +137,13 @@ fun AccelChart(
                     for (i in 1 until pts.size) path.lineTo(xOf(pts.times[i]), yOf(pts.values[i]))
                     drawPath(path, curve.color(), style = stroke)
                 }
+                for (hint in hints) {
+                    if (hint.curve !in visible || hint.points.size < 2) continue
+                    val path = Path()
+                    path.moveTo(xOf(hint.points[0].first), yOf(hint.points[0].second))
+                    for (i in 1 until hint.points.size) path.lineTo(xOf(hint.points[i].first), yOf(hint.points[i].second))
+                    drawPath(path, hint.curve.color().copy(alpha = HINT_ALPHA), style = stroke)
+                }
             }
         } finally {
             DrawTiming.record(System.nanoTime() - drawStartNanos)
@@ -142,6 +151,10 @@ fun AccelChart(
     }
 }
 
+/** A line that only indicates something (not measured): points (t in s, value), drawn lighter in [curve]'s colour. */
+class HintLine(val curve: Curve, val points: List<Pair<Double, Double>>)
+
+private const val HINT_ALPHA = 0.4f
 private const val LEFT_PAD_DP = 44
 private const val RIGHT_PAD_DP = 8
 private const val TOP_PAD_DP = 8

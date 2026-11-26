@@ -4,14 +4,17 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Detects drop jumps in |a| (Story 53, Reaktivsprung): landing from the box → ground contact → takeoff → flight →
  * landing. Rules from the briefing (story53_4) with the two changes of the approval (story53_5): median of |a| in the
- * flight, and a value >= [CONTACT_G] right before a landing does not discard the takeoff.
+ * flight, and a value >= [CONTACT_G] right before a landing does not discard the takeoff. Addendum 5: the reported
+ * takeoff is the last local maximum of |a| >= [CONTACT_G] before the flight (sample time, not interpolated); the fall
+ * below [TAKEOFF_G] stays the condition that a flight begins (flight window for the median and the 0.10–0.80 s check).
  *
  * Values come one by one ([add], live) or all at once ([detectAll], after the stop and after a restart). Time of
- * value i is i / [rateHz]; crossing times are interpolated linearly between two values. A value is evaluated once
+ * value i is i / [rateHz]; landing times are interpolated linearly between two values. A value is evaluated once
  * the values up to two landing windows later are there, so live results come about 60 ms late. Pure Kotlin.
  */
 class JumpDetector(private val rateHz: Double) {
@@ -46,8 +49,11 @@ class JumpDetector(private val rateHz: Double) {
     private var landing1 = 0.0
     private var seenContact = false
 
-    /** Takeoff candidate as fractional index; null when there is none. */
+    /** Fall below [TAKEOFF_G] (start of the flight) as fractional index; null when there is none. */
     private var takeoff: Double? = null
+
+    /** Reported takeoff of [takeoff]: index of the last local maximum >= [CONTACT_G] before it (addendum 5). */
+    private var takeoffPeak = 0
 
     private val found = ArrayList<Jump>()
 
@@ -132,7 +138,7 @@ class JumpDetector(private val rateHz: Double) {
                 else -> null
             }
             if (reason == null) {
-                val jump = Jump(found.size + 1, landing1, t(tk), t(l2))
+                val jump = Jump(found.size + 1, landing1, t(takeoffPeak.toDouble()), t(l2))
                 found += jump
                 events += Event.Detected(jump)
                 state = State.WAIT_LANDING
@@ -141,7 +147,7 @@ class JumpDetector(private val rateHz: Double) {
                 return
             }
             // Counts like a value >= CONTACT_G in the contact: takeoff discarded, a new one is searched
-            events += Event.Rejected(t(l2), fmt("landing at %.3f s not a jump landing: %s, takeoff %.3f s discarded", t(l2), reason, t(tk)))
+            events += Event.Rejected(t(l2), fmt("landing at %.3f s not a jump landing: %s, takeoff %.3f s discarded", t(l2), reason, t(takeoffPeak.toDouble())))
             takeoff = null
             seenContact = true
             return
@@ -155,7 +161,20 @@ class JumpDetector(private val rateHz: Double) {
         }
         if (seenContact && tk == null && values[i - 1] >= TAKEOFF_G && values[i] < TAKEOFF_G) {
             takeoff = crossing(i, TAKEOFF_G)
+            takeoffPeak = lastPeakBefore(i)
         }
+    }
+
+    /**
+     * Index of the last local maximum >= [CONTACT_G] before index [i]: from the last value >= [CONTACT_G] back up the
+     * rising flank (a plateau gives its last sample). There is one, because a value >= [CONTACT_G] was seen in the
+     * contact (the landing itself is above [LANDING_G]).
+     */
+    private fun lastPeakBefore(i: Int): Int {
+        var k = i - 1
+        while (k > 0 && values[k] < CONTACT_G) k--
+        while (k > 0 && values[k - 1] > values[k]) k--
+        return k
     }
 
     private fun fmt(pattern: String, vararg args: Any): String = String.format(Locale.ROOT, pattern, *args)
@@ -178,7 +197,10 @@ class JumpDetector(private val rateHz: Double) {
         const val LANDING_PEAK_G = 4.0
         const val LANDING_PEAK_WINDOW_S = 0.030
 
-        /** In the contact: the takeoff is the first fall below [TAKEOFF_G] after the last value >= this. */
+        /**
+         * In the contact: a flight begins with the first fall below [TAKEOFF_G] after the last value >= this; the
+         * takeoff is the last local maximum >= this before it (addendum 5).
+         */
         const val CONTACT_G = 2.0
         const val TAKEOFF_G = 1.0
 
@@ -197,6 +219,26 @@ class JumpDetector(private val rateHz: Double) {
 
         /** For the height. */
         const val G = 9.81
+
+        /** Height of the indicated drop from the box before each first landing, drawing only (addendum 5). */
+        const val JUMP_DROP_HEIGHT_CM = 10.0
+
+        /** Number of line segments of the drawn drop phase. */
+        const val DROP_SEGMENTS = 20
+
+        /**
+         * Drop phase before the first landing at [landingS] (addendum 5): falling parabola s(τ) = h0 − g/2 · τ² from
+         * s = h0 ([JUMP_DROP_HEIGHT_CM]) to s = 0 exactly at the landing, fall time sqrt(2·h0/g). Points (t in s,
+         * s in cm) for the chart only; not in the table, the message line or the CSV.
+         */
+        fun dropPhase(landingS: Double): List<Pair<Double, Double>> {
+            val h0 = JUMP_DROP_HEIGHT_CM / 100.0
+            val fall = sqrt(2.0 * h0 / G)
+            return (0..DROP_SEGMENTS).map { k ->
+                val tau = fall * k / DROP_SEGMENTS
+                landingS - fall + tau to (h0 - G / 2.0 * tau * tau) * 100.0
+            }
+        }
 
         /**
          * Height in cm of the samples in the flight of [jump] at [rateHz] (Story 53, addendum 1): trajectory parabola
