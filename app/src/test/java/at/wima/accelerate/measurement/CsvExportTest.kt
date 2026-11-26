@@ -20,13 +20,21 @@ class CsvExportTest {
         appVersion = "Accelerate 53 (Dev)",
         start = start,
         view = view,
-        profileName = if (view == View.BARBELL) "Hanteltraining" else "Default",
+        profileName = when (view) {
+            View.BARBELL -> "Hanteltraining"
+            View.JUMP -> "Reaktivsprung"
+            else -> "Default"
+        },
         rateHz = rateHz,
         rateText = "$rateHz Hz",
         sensorAddress = "E3:17:5F:C3:71:CA",
         bandwidthRegister = 4,
         calibration = calibration,
-        curveLabels = if (view == View.BARBELL) listOf("Z") else listOf("X", "Y", "Z", "XYZ"),
+        curveLabels = when (view) {
+            View.BARBELL -> listOf("Z")
+            View.JUMP -> listOf("XYZ", "Z")
+            else -> listOf("X", "Y", "Z", "XYZ")
+        },
         endText = "Stopp",
     )
 
@@ -55,6 +63,27 @@ class CsvExportTest {
     )
 
     // ------------------------------------------------------------------ format
+
+    @Test
+    fun jumpHeadColumnsAndFileName() {
+        val r = Recording(View.JUMP.curves)
+        for (i in 0 until 3) {
+            r.add(
+                reading(i * 5 * ms, ax = 0.6, ay = 0.0, az = 0.8, wx = 0.0, wy = 0.0, wz = 0.0, roll = 0.0, pitch = 0.0, yaw = 0.0),
+                doubleArrayOf(1.0, i * 2.5),
+            )
+        }
+        val info = info(View.JUMP, rateHz = 200).copy(bandwidthRegister = 0)
+        val (text, _) = csv(info, r)
+        val lines = text.substring(1).split("\r\n")
+        assertTrue(lines.contains("Profil;Reaktivsprung"))
+        assertTrue(lines.contains("Rate gewählt;200 Hz"))
+        assertTrue(lines.contains("Bandbreite (Register 0x1F);0x00"))
+        assertTrue(lines.contains("Kalibrierung;nicht verwendet"))
+        assertTrue(lines.contains("i;t_s;empfang_s;ax_g;ay_g;az_g;wx_dps;wy_dps;wz_dps;roll_deg;pitch_deg;yaw_deg;XYZ_g;s_cm"))
+        assertTrue(lines.contains("1;0,0050;0,0050;0,60000;0,00000;0,80000;0,000;0,000;0,000;0,000;0,000;0,000;1,00000;2,50000"))
+        assertEquals("accelerate_2026-11-22_10-15-30_reaktivsprung_200Hz.csv", CsvExport.fileName(info))
+    }
 
     @Test
     fun bomOnceAtTheStartAndCrLfLineEnds() {

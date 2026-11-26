@@ -24,6 +24,7 @@ import at.wima.accelerate.measurement.Curve
 import at.wima.accelerate.measurement.CurveVisibility
 import at.wima.accelerate.measurement.CsvExport
 import at.wima.accelerate.measurement.ExportInfo
+import at.wima.accelerate.measurement.JumpDetector
 import at.wima.accelerate.measurement.LastMeasurementStore
 import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.VelocityTracker
@@ -32,6 +33,7 @@ import at.wima.accelerate.measurement.curves
 import at.wima.accelerate.sensor.RateResult
 import at.wima.accelerate.sensor.RateSetup
 import at.wima.accelerate.sensor.SampleRate
+import at.wima.accelerate.sensor.SensorSettings
 import at.wima.accelerate.sensor.AxisCalibration
 import at.wima.accelerate.sensor.CalibrationCalculator
 import at.wima.accelerate.sensor.CalibrationProcedure
@@ -86,8 +88,12 @@ data class UiState(
     val rate: SampleRate = SampleRate.FIRST_START,
     /** What the sensor confirmed for [rate]. */
     val rateState: RateState = RateState.NotConnected,
-    /** A rate change is being written while connected. */
+    /** A change of rate and bandwidth is being written while connected (Story 47, Story 53). */
     val rateChangeRunning: Boolean = false,
+    /** Bandwidth register 0x1F as read back last; null when not read (yet). Shown in "Rohwerte" (Story 53). */
+    val bandwidthRead: Int? = null,
+    /** Reaktivsprung: jumps of the current or last measurement, in order (Story 53, part B). */
+    val jumps: List<JumpDetector.Jump> = emptyList(),
     /** Story 50: a stopped measurement with a rate (>= 2 samples) can be shared. */
     val shareAvailable: Boolean = false,
     /** The CSV file is being written in the background. */
@@ -153,14 +159,20 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     var recording: Recording? = null
         private set
 
+    /** Jump detection of the running Reaktivsprung measurement (Story 53); null in other views. */
+    private var jumpDetector: JumpDetector? = null
+
     /** Velocity of the running Hanteltraining measurement (Story 51); null in other views. */
     private var velocity: VelocityTracker? = null
 
     /** Head values of [recording] for the CSV export, fixed at start (end text at stop), Story 50. */
     private var exportInfo: ExportInfo? = null
 
-    /** Bandwidth register 0x1F as read when the current connection was set up; null when not read. */
+    /** Bandwidth register 0x1F as read back last (on connect or after a change); null when not read. */
     private var bandwidthRegister: Int? = null
+
+    /** Settings last written in this connection (Story 53); null when not connected. */
+    private var appliedSettings: SensorSettings? = null
 
     /** Writes the CSV file off the main thread (Story 50). */
     private val shareExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -241,7 +253,10 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         ui = ui.copy(lastReading = null, stats = null)
         setStatus(Phase.CONNECTING, ConnectionStatus.scanning())
         ui = ui.copy(rateState = RateState.Pending)
-        client.connect(connectionId, tapNanos, ui.rate)
+        val settings = wantedSettings()
+        appliedSettings = settings
+        Log.i(LOG_TAG, "SENSOR connect view=${ui.view.key} settings=$settings")
+        client.connect(connectionId, tapNanos, settings)
     }
 
     fun disconnectByUser() {
@@ -309,7 +324,9 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
 
     override fun onConnected(rate: RateResult, bandwidthRegister: Int?) {
         this.bandwidthRegister = bandwidthRegister
+        ui = ui.copy(bandwidthRead = bandwidthRegister)
         applyRateResult(rate)
+        appliedSettings?.let { checkBandwidth(it.bandwidth, bandwidthRegister) }
         val now = SystemClock.elapsedRealtimeNanos()
         stats = SampleStatistics(now)
         lastRawReading = null
@@ -331,6 +348,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         )
         handler.removeCallbacks(tick)
         handler.postDelayed(tick, DISPLAY_INTERVAL_MS)
+        // Story 53: the view may have changed while connecting
+        applySensorSettings("after_connect")
         if (startPending) {
             startPending = false
             ui = ui.copy(startPending = false)
@@ -542,11 +561,19 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             )
             return
         }
+        // Story 53, A1: rate and bandwidth must be those of this view before recording
+        if (ui.rateChangeRunning) {
+            Log.i(LOG_TAG, "MEAS start ignored, sensor settings change running")
+            return
+        }
         recording = Recording(ui.view.curves)
         val info = newExportInfo()
         exportInfo = info
         // Story 51: dt = 1 / selected rate (deviation 1); the rate state shows whether the sensor confirmed it
-        velocity = if (ui.view == View.BARBELL) VelocityTracker(ui.rate.hz) else null
+        velocity = if (ui.view == View.BARBELL) VelocityTracker(effectiveRate().hz) else null
+        // Story 53, part B: live with the selected rate (1/200 s), after the stop with the measured rate
+        jumpDetector = if (ui.view == View.JUMP) JumpDetector(effectiveRate().hz.toDouble()) else null
+        if (jumpDetector != null) Log.i(LOG_TAG, "JUMP start rate=${effectiveRate().hz}")
         if (velocity != null) Log.i(LOG_TAG, "VEL start rate=${ui.rate.hz} state=\"${info.rateText}\"")
         yAxis.reset()
         val calibrated = when {
@@ -560,6 +587,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         DrawTiming.reset()
         ui = ui.copy(
             measuring = true,
+            jumps = emptyList(),
             shareAvailable = false,
             message = null,
             viewport = TimeViewport.live(null),
@@ -607,6 +635,10 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         }
         velocity?.let { Log.i(LOG_TAG, "VEL summary rests=${it.restCount} attitude_uncertain=${it.attitudeUncertain}") }
         velocity = null
+        jumpDetector?.let { onJumpEvents(it.finish(), it) }
+        jumpDetector = null
+        val stopped = recording
+        if (ui.view == View.JUMP && stopped != null && rate != null) recomputeJumps(stopped, rate, "stop")
         yAxis.recompute(recording, shownCurves(ui.visible))
         logDefaultY()
         ui = ui.copy(
@@ -718,6 +750,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val duration = requireNotNull(rec.durationS())
         recording = rec
         exportInfo = info
+        if (info.view == View.JUMP) recomputeJumps(rec, rate, "restore")
         yAxis.recompute(rec, shownCurves(ui.visible))
         logDefaultY()
         // Rule 5: start time of the measurement; the reason of an automatic stop in brackets, as in the stop message
@@ -747,9 +780,69 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
                 rec.add(reading, doubleArrayOf(step.v))
                 for (e in step.events) onVelocityEvent(e, tracker)
             }
+            // Story 53: |a| of the raw accelerations, no calibration, no attitude
+            View.JUMP -> {
+                // Addendum 1: s = 0 until a jump is detected, then the flight parabola is entered afterwards
+                rec.add(reading, doubleArrayOf(raw.aRes, 0.0))
+                jumpDetector?.let { onJumpEvents(it.add(raw.aRes), it) }
+            }
             View.RAW -> Unit // no measurement in this view (start is refused)
         }
     }
+
+    // ------------------------------------------------------------------ jumps (Story 53, part B)
+
+    /** Live: each jump in the log, in the message line and in the list; rejections in the log with their reason. */
+    private fun onJumpEvents(events: List<JumpDetector.Event>, detector: JumpDetector) {
+        if (events.isEmpty()) return
+        for (e in events) {
+            when (e) {
+                is JumpDetector.Event.Detected -> {
+                    Log.i(LOG_TAG, jumpLogLine("JUMP", e.jump))
+                    ui = ui.copy(message = UiMessage.info(jumpText(e.jump)))
+                    // Addendum 1: the flight parabola for the values of the flight, with the live rate
+                    val rec = recording
+                    if (rec != null) {
+                        JumpDetector.flightDistance(e.jump, effectiveRate().hz.toDouble(), rec.size) { i, cm ->
+                            rec.setValue(Curve.S, i, cm)
+                        }
+                    }
+                }
+                is JumpDetector.Event.Rejected ->
+                    Log.i(LOG_TAG, String.format(Locale.ROOT, "JUMP reject t_s=%.3f reason=%s", e.atS, e.reason))
+            }
+        }
+        ui = ui.copy(jumps = detector.jumps.toList())
+    }
+
+    /** After the stop and after a restart: all jumps again from the recorded |a| with the measured [rateHz]. */
+    private fun recomputeJumps(rec: Recording, rateHz: Double, reason: String) {
+        val values = DoubleArray(rec.size) { rec.value(Curve.AABS, it) }
+        val (jumps, events) = JumpDetector.detectAll(values, rateHz)
+        // Addendum 1: s anew with the measured rate (0 outside the flights)
+        val distance = JumpDetector.distanceCm(jumps, rec.size, rateHz)
+        for (i in distance.indices) rec.setValue(Curve.S, i, distance[i])
+        Log.i(
+            LOG_TAG,
+            String.format(
+                Locale.ROOT, "JUMP recompute reason=%s rate_hz=%.3f n=%d jumps=%d rejected=%d",
+                reason, rateHz, rec.size, jumps.size, events.count { it is JumpDetector.Event.Rejected },
+            ),
+        )
+        for (j in jumps) Log.i(LOG_TAG, jumpLogLine("JUMP recompute", j))
+        ui = ui.copy(jumps = jumps)
+    }
+
+    private fun jumpLogLine(prefix: String, j: JumpDetector.Jump): String = String.format(
+        Locale.ROOT, "%s n=%d land_s=%.3f takeoff_s=%.3f land2_s=%.3f contact_s=%.3f flight_s=%.3f height_cm=%.1f",
+        prefix, j.number, j.landing1S, j.takeoffS, j.landing2S, j.contactS, j.flightS, j.heightCm,
+    )
+
+    /** "Sprung 3: Kontakt 320 ms · Flug 320 ms · 12,6 cm" (addendum 2) */
+    private fun jumpText(j: JumpDetector.Jump): String = String.format(
+        DE, "Sprung %d: Kontakt %d ms · Flug %d ms · %.1f cm",
+        j.number, Math.round(j.contactS * 1000), Math.round(j.flightS * 1000), j.heightCm,
+    )
 
     /** Story 51: rests, saturation and the attitude check in the log; an uncertain attitude also on screen (rule 7). */
     private fun onVelocityEvent(e: VelocityTracker.Event, tracker: VelocityTracker) {
@@ -893,6 +986,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         if (discarded) deleteLastMeasurement("view_change")
         ui = ui.copy(
             view = view,
+            jumps = emptyList(),
             shareAvailable = false,
             message = if (saved) {
                 null
@@ -904,6 +998,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             chartVersion = ui.chartVersion + 1,
         )
         logMessage(ui.message)
+        applySensorSettings("view_change")
     }
 
     private fun loadView() {
@@ -960,6 +1055,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         if (phase == Phase.IDLE && (ui.rateState != RateState.NotConnected || ui.rateChangeRunning)) {
             ui = ui.copy(rateState = RateState.NotConnected, rateChangeRunning = false)
         }
+        if (phase == Phase.IDLE) appliedSettings = null
         if (phase == ui.phase && status == ui.status && disconnects == ui.disconnects) return
         Log.i(LOG_TAG, "status: ${status.logText}")
         ui = ui.copy(phase = phase, status = status, disconnects = disconnects)
@@ -1012,14 +1108,45 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             ui = ui.copy(message = UiMessage.error("Rate gewählt, aber Speichern fehlgeschlagen – gilt nur bis zum Schließen der App"))
             logMessage(ui.message)
         }
-        if (ui.phase == Phase.CONNECTED && client.changeRate(rate)) {
+        // A retry writes again although the settings did not change
+        if (retry) appliedSettings = null
+        applySensorSettings("rate_select")
+    }
+
+    // ------------------------------------------------------------------ sensor settings per view (Story 53)
+
+    /** Settings the current view needs (rate and bandwidth). */
+    private fun wantedSettings(): SensorSettings = SensorSettings.of(ui.view, ui.rate)
+
+    /** Rate in effect for the current view: 200 Hz in "Reaktivsprung", else the rate chosen in "Rohwerte". */
+    private fun effectiveRate(): SampleRate = wantedSettings().rate
+
+    /**
+     * Writes the settings of the current view when connected, no change is running and they differ from those last
+     * written. Not confirmed values are not repeated automatically (A2); [reason] for the log.
+     */
+    private fun applySensorSettings(reason: String) {
+        if (ui.phase != Phase.CONNECTED) return
+        val wanted = wantedSettings()
+        if (ui.rateChangeRunning) {
+            Log.i(LOG_TAG, "SENSOR apply deferred reason=$reason wanted=$wanted (change running)")
+            return
+        }
+        if (wanted == appliedSettings) return
+        Log.i(LOG_TAG, "SENSOR apply reason=$reason view=${ui.view.key} from=${appliedSettings ?: "-"} to=$wanted")
+        if (client.changeSettings(wanted)) {
+            appliedSettings = wanted
             ui = ui.copy(rateState = RateState.Pending, rateChangeRunning = true)
         }
     }
 
-    override fun onRateChanged(result: RateResult) {
-        ui = ui.copy(rateChangeRunning = false)
+    override fun onSettingsChanged(result: RateResult, bandwidthRegister: Int?) {
+        this.bandwidthRegister = bandwidthRegister
+        ui = ui.copy(rateChangeRunning = false, bandwidthRead = bandwidthRegister)
         applyRateResult(result)
+        appliedSettings?.let { checkBandwidth(it.bandwidth, bandwidthRegister) }
+        // The view or rate may have changed meanwhile
+        applySensorSettings("after_change")
         if (result !is RateResult.Confirmed) return
         // F1: statistics start anew after a confirmed change, so old and new rate do not mix
         val now = SystemClock.elapsedRealtimeNanos()
@@ -1032,6 +1159,20 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val fresh = SampleStatistics(now)
         stats = fresh
         ui = ui.copy(stats = fresh.snapshot(now))
+    }
+
+    /** Read-back of 0x1F differs from [written] or is missing: error message (no silent path). */
+    private fun checkBandwidth(written: Int, read: Int?) {
+        val text = when (read) {
+            written -> {
+                Log.i(LOG_TAG, "SENSOR bandwidth confirmed ${RateSetup.hex(written)}")
+                return
+            }
+            null -> "Bandbreite ${RateSetup.hex(written)} nicht bestätigt – keine Antwort vom Sensor"
+            else -> "Bandbreite ${RateSetup.hex(written)} nicht übernommen – Sensor liefert ${RateSetup.hex(read)}"
+        }
+        ui = ui.copy(message = UiMessage.error(text))
+        logMessage(ui.message)
     }
 
     /** Shows the result of setting the rate: state for "Rate gewählt" and, when not confirmed, a message (R5). */
@@ -1071,7 +1212,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             start = ZonedDateTime.now(),
             view = view,
             profileName = app.getString(view.label),
-            rateHz = ui.rate.hz,
+            rateHz = effectiveRate().hz,
             rateText = rateTextDe(),
             sensorAddress = Wt901BleClient.SENSOR_ADDRESS,
             bandwidthRegister = bandwidthRegister,
@@ -1084,7 +1225,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     /** "Rate gewählt" as in "Rohwerte" (Story 47, R6). */
     private fun rateTextDe(): String {
         val app = getApplication<Application>()
-        val hz = ui.rate.hz
+        val hz = effectiveRate().hz
         return when (val s = ui.rateState) {
             RateState.NotConnected, RateState.Confirmed -> app.getString(R.string.rate_hz, hz)
             RateState.Pending -> app.getString(R.string.rate_pending, hz)

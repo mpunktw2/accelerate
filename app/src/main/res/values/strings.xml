@@ -12,6 +12,7 @@
     <!-- Views ("Profile") -->
     <string name="view_default">Default</string>
     <string name="view_barbell">Hanteltraining</string>
+    <string name="view_jump">Reaktivsprung</string>
     <string name="view_raw">Rohwerte</string>
 
     <!-- Buttons -->
@@ -28,6 +29,7 @@
     <!-- Curve selection (Story 58, R11) -->
     <string name="curves_heading_acceleration">Beschleunigung</string>
     <string name="curves_heading_velocity">Geschwindigkeit</string>
+    <string name="curves_heading_distance">Distanz</string>
     <string name="curve_x">X</string>
     <string name="curve_y">Y</string>
     <string name="curve_z">Z</string>
@@ -46,6 +48,7 @@
     <!-- Chart axis titles -->
     <string name="axis_acceleration">a [g]</string>
     <string name="axis_velocity">v [m/s]</string>
+    <string name="axis_distance">s [cm]</string>
     <string name="axis_time">t [s]</string>
 
     <!-- View "Rohwerte" -->
@@ -74,5 +77,6 @@
     <string name="raw_interval">Abstand min / Mittel / max</string>
     <string name="raw_gaps">Lücken (&gt; 3 × Mittel)</string>
     <string name="raw_rejected">Verworfene Blöcke</string>
+    <string name="raw_bandwidth">Bandbreite 0x1F</string>
     <string name="no_value">–</string>
 </resources>

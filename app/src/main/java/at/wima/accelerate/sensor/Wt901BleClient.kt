@@ -45,8 +45,10 @@ class Wt901BleClient(
          */
         fun onConnected(rate: RateResult, bandwidthRegister: Int?)
 
-        /** Result of [changeRate] while connected. */
-        fun onRateChanged(result: RateResult)
+        /**
+         * Result of [changeSettings] while connected; [bandwidthRegister] is 0x1F as read back, null when not read.
+         */
+        fun onSettingsChanged(result: RateResult, bandwidthRegister: Int?)
 
         /** One notification with its receive time (SystemClock.elapsedRealtimeNanos()). */
         fun onNotification(bytes: ByteArray, timestampNanos: Long)
@@ -74,7 +76,7 @@ class Wt901BleClient(
     private var notificationsBeforeSetupComplete = 0
 
     // Story 47: setting the rate
-    private var connectRate = SampleRate.FIRST_START
+    private var connectSettings = SensorSettings(SampleRate.FIRST_START, SensorSettings.DEFAULT_BANDWIDTH)
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     private var rateSetup: RateSetup? = null
     private var writeInFlight = false
@@ -92,16 +94,16 @@ class Wt901BleClient(
 
     /**
      * Starts scan and connection. [connectionId] numbers the log lines; [tapNanos] is the time of the tap;
-     * [rate] is written to the sensor after the notifications are on.
+     * [settings] (rate and bandwidth, Story 53) are written to the sensor after the notifications are on.
      */
-    fun connect(connectionId: Int, tapNanos: Long, rate: SampleRate) {
+    fun connect(connectionId: Int, tapNanos: Long, settings: SensorSettings) {
         if (state != State.IDLE) {
             log("connect requested in state $state, closing previous connection first")
             closeNow("new connect")
         }
         this.connectionId = connectionId
         this.tapNanos = tapNanos
-        connectRate = rate
+        connectSettings = settings
         seenOtherDevices.clear()
         notificationsBeforeSetupComplete = 0
         device = null
@@ -163,24 +165,24 @@ class Wt901BleClient(
     }
 
     /**
-     * Writes a new rate while connected and reads it back (Story 47, V2); the result comes with
-     * [Listener.onRateChanged]. Returns false (logged) when not connected or a rate change is already running.
+     * Writes rate and bandwidth while connected and reads both back (Story 47, Story 53); the result comes with
+     * [Listener.onSettingsChanged]. Returns false (logged) when not connected or a change is already running.
      */
-    fun changeRate(rate: SampleRate): Boolean {
+    fun changeSettings(settings: SensorSettings): Boolean {
         if (state != State.CONNECTED) {
-            log("rate change to ${rate.hz} Hz refused, state $state")
+            log("settings change to $settings refused, state $state")
             return false
         }
         if (rateSetup != null) {
-            log("rate change to ${rate.hz} Hz refused, a rate change is running")
+            log("settings change to $settings refused, a change is running")
             return false
         }
-        log("rate change to ${rate.hz} Hz")
+        log("settings change to $settings")
         if (writeCharacteristic == null) {
-            listener.onRateChanged(noWriteAccess(rate))
+            listener.onSettingsChanged(noWriteAccess(settings.rate), null)
             return true
         }
-        val setup = RateSetup(rate, onConnect = false)
+        val setup = RateSetup(settings.rate, onConnect = false, bandwidthCode = settings.bandwidth)
         rateSetup = setup
         execute(setup, setup.start())
         return true
@@ -485,12 +487,13 @@ class Wt901BleClient(
     private fun startConfiguring() {
         state = State.CONFIGURING
         listener.onSetupStep(SetupStep.CONFIGURING)
-        log("setting rate ${connectRate.hz} Hz (register ${RateSetup.hex(connectRate.register)}, unlock=${RateSetup.RATE_UNLOCK}, save=${RateSetup.RATE_SAVE})")
+        val rate = connectSettings.rate
+        log("setting rate ${rate.hz} Hz (register ${RateSetup.hex(rate.register)}, unlock=${RateSetup.RATE_UNLOCK}, save=${RateSetup.RATE_SAVE}), bandwidth ${RateSetup.hex(connectSettings.bandwidth)} (no unlock, no save)")
         if (writeCharacteristic == null) {
-            finishConfiguring(noWriteAccess(connectRate), null)
+            finishConfiguring(noWriteAccess(rate), null)
             return
         }
-        val setup = RateSetup(connectRate, onConnect = true)
+        val setup = RateSetup(rate, onConnect = true, bandwidthCode = connectSettings.bandwidth)
         rateSetup = setup
         execute(setup, setup.start())
     }
@@ -525,7 +528,7 @@ class Wt901BleClient(
                 if (state == State.CONFIGURING) {
                     finishConfiguring(action.result, setup.bandwidth)
                 } else {
-                    reportRateChange(action.result)
+                    reportSettingsChange(action.result, setup.bandwidth)
                 }
             }
         }
@@ -584,10 +587,10 @@ class Wt901BleClient(
         listener.onConnected(result, bandwidthRegister)
     }
 
-    private fun reportRateChange(result: RateResult) {
+    private fun reportSettingsChange(result: RateResult, bandwidthRegister: Int?) {
         handler.removeCallbacks(configTimeout)
-        log("rate change result ${describe(result)}")
-        listener.onRateChanged(result)
+        log("settings change result ${describe(result)} bandwidth=${bandwidthRegister?.let { RateSetup.hex(it) } ?: "not_read"}")
+        listener.onSettingsChanged(result, bandwidthRegister)
     }
 
     private fun describe(r: RateResult): String = when (r) {

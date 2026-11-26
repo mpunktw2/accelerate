@@ -12,7 +12,14 @@ import kotlin.math.sqrt
  * text of the curve toggle (Story 58, R11): one letter = one axis, several letters = magnitude of these axes.
  * [csvColumn] is the column name in the CSV export with the unit (Story 51: "v_m/s" although the button says "Z").
  */
-enum class Curve(val key: String, @StringRes val buttonLabel: Int, val view: View, val csvColumn: String) {
+/** [inChart] false: recorded and exported, but not drawn and without a toggle (Story 53, addendum 1: |a|). */
+enum class Curve(
+    val key: String,
+    @StringRes val buttonLabel: Int,
+    val view: View,
+    val csvColumn: String,
+    val inChart: Boolean = true,
+) {
     AX("ax", R.string.curve_x, View.DEFAULT, "X_g"),
     AY("ay", R.string.curve_y, View.DEFAULT, "Y_g"),
     AZ("az", R.string.curve_z, View.DEFAULT, "Z_g"),
@@ -20,11 +27,21 @@ enum class Curve(val key: String, @StringRes val buttonLabel: Int, val view: Vie
 
     /** Vertical velocity of the barbell in m/s (Story 51, [VelocityTracker]). */
     V("v", R.string.curve_z, View.BARBELL, "v_m/s"),
+
+    /** Magnitude of the three raw accelerations, no calibration, no attitude (Story 53): input of the jump detection. */
+    AABS("aabs", R.string.curve_xyz, View.JUMP, "XYZ_g", inChart = false),
+
+    /** Height over time in cm: 0 outside a flight, the trajectory parabola in the flight of a jump (Story 53, addendum 1). */
+    S("s", R.string.curve_z, View.JUMP, "s_cm"),
 }
 
 /** Curves of this view, in the order of [Curve]. */
 val View.curves: List<Curve>
     get() = Curve.entries.filter { it.view == this }
+
+/** Curves of this view that are drawn and have a toggle. */
+val View.chartCurves: List<Curve>
+    get() = curves.filter { it.inChart }
 
 /**
  * Samples of one measurement (start to stop) for the [curves] of one view; Default values are already transformed
@@ -81,6 +98,18 @@ class Recording(val curves: List<Curve> = View.DEFAULT.curves) {
     fun raw(i: Int, k: Int): Double {
         require(k in 0 until RAW_COUNT) { "raw index $k outside 0..${RAW_COUNT - 1}" }
         return raw[i * RAW_COUNT + k].toDouble()
+    }
+
+    /**
+     * Replaces the value of [curve] at sample [i] (Story 53: the flight parabola is entered once the jump is known).
+     * Min and max are only widened.
+     */
+    fun setValue(curve: Curve, i: Int, v: Double) {
+        require(i in 0 until size) { "sample index $i outside 0..${size - 1} (size $size)" }
+        val k = index(curve)
+        data[k][i] = v
+        if (v < min[k]) min[k] = v
+        if (v > max[k]) max[k] = v
     }
 
     /** Value of [curve] at sample [i]; an index outside 0 until [size] is a programming error. */

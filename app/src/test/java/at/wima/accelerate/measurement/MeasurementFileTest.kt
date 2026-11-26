@@ -27,13 +27,21 @@ class MeasurementFileTest {
         // with nanoseconds, so the sub-second part must survive as well
         start = ZonedDateTime.of(2026, 11, 24, 10, 8, 52, 123_456_789, vienna),
         view = view,
-        profileName = if (view == View.BARBELL) "Hanteltraining" else "Default",
+        profileName = when (view) {
+            View.BARBELL -> "Hanteltraining"
+            View.JUMP -> "Reaktivsprung"
+            else -> "Default"
+        },
         rateHz = 200,
         rateText = "200 Hz – nicht bestätigt",
         sensorAddress = "E3:17:5F:C3:71:CA",
         bandwidthRegister = bandwidth,
         calibration = calibration,
-        curveLabels = if (view == View.BARBELL) listOf("Z") else listOf("X", "Y", "Z", "XYZ"),
+        curveLabels = when (view) {
+            View.BARBELL -> listOf("Z")
+            View.JUMP -> listOf("XYZ", "Z")
+            else -> listOf("X", "Y", "Z", "XYZ")
+        },
         endText = endText,
     )
 
@@ -135,8 +143,17 @@ class MeasurementFileTest {
     }
 
     @Test
+    fun jumpIsBitIdenticalAfterReading() {
+        val info = info(View.JUMP, null, bandwidth = 0, endText = "Stopp")
+        val rec = recording(View.JUMP, 1500)
+        val r = readOk(bytes(info, rec))
+        assertSameInfo(info, r.info)
+        assertSameRecording(rec, r.recording)
+    }
+
+    @Test
     fun csvFromTheReadMeasurementEqualsCsvFromTheOriginal() {
-        for (view in listOf(View.DEFAULT, View.BARBELL)) {
+        for (view in listOf(View.DEFAULT, View.BARBELL, View.JUMP)) {
             val info = info(view, if (view == View.DEFAULT) calibration else null, 4, "Verbindung verloren")
             val rec = recording(view, 777)
             val r = readOk(bytes(info, rec))

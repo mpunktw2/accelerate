@@ -22,6 +22,9 @@ object SensorCommand {
     /** Set the output rate: FF AA 03 <register> 00. */
     fun setRate(rate: SampleRate): ByteArray = command(REG_RATE, rate.register, 0x00)
 
+    /** Set the bandwidth (Story 53): FF AA 1F <code> 00; never followed by a save. */
+    fun setBandwidth(code: Int): ByteArray = command(REG_BANDWIDTH, code, 0x00)
+
     /** Read 8 registers starting at [register]: FF AA 27 <register> 00. */
     fun readRegister(register: Int): ByteArray = command(CMD_READ, register, 0x00)
 

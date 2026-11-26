@@ -29,7 +29,7 @@ class DisplayStore(context: Context) {
 
     companion object {
         const val PREFS_NAME = "display"
-        val FIRST_START = setOf(Curve.ARES, Curve.V)
+        val FIRST_START = setOf(Curve.ARES, Curve.V, Curve.S)
 
         /**
          * Visible curves from the stored values ([stored] null = no value): a curve without stored value gets its
@@ -37,7 +37,8 @@ class DisplayStore(context: Context) {
          */
         fun resolve(stored: (Curve) -> Boolean?): Loaded {
             val notStored = Curve.entries.filter { stored(it) == null }
-            val visible = Curve.entries.filter { stored(it) ?: (it in FIRST_START) }.toSet()
+            // Curves outside the chart are never visible (Story 53, addendum 1)
+            val visible = Curve.entries.filter { it.inChart && (stored(it) ?: (it in FIRST_START)) }.toSet()
             val repaired = CurveVisibility.repair(visible, FIRST_START)
             return Loaded(repaired.visible, notStored, repaired.repairedViews)
         }

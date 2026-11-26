@@ -19,9 +19,12 @@ class DisplayStoreTest {
 
     @Test
     fun storedValuesAreKept() {
-        val stored = mapOf(Curve.AX to true, Curve.AY to false, Curve.AZ to false, Curve.ARES to false, Curve.V to true)
+        val stored = mapOf(
+            Curve.AX to true, Curve.AY to false, Curve.AZ to false, Curve.ARES to false, Curve.V to true,
+            Curve.AABS to false, Curve.S to true,
+        )
         val loaded = DisplayStore.resolve { stored[it] }
-        assertEquals(setOf(Curve.AX, Curve.V), loaded.visible)
+        assertEquals(setOf(Curve.AX, Curve.V, Curve.S), loaded.visible)
         assertTrue(loaded.notStored.isEmpty())
         assertTrue(loaded.repairedViews.isEmpty())
     }
@@ -29,16 +32,37 @@ class DisplayStoreTest {
     @Test
     fun viewWithoutVisibleCurveGetsFirstStartCurves() {
         // Hanteltraining has its only curve switched off (not possible in the app, but stored values are not trusted)
-        val stored = mapOf(Curve.AX to true, Curve.AY to false, Curve.AZ to false, Curve.ARES to false, Curve.V to false)
+        val stored = mapOf(
+            Curve.AX to true, Curve.AY to false, Curve.AZ to false, Curve.ARES to false, Curve.V to false,
+            Curve.AABS to false, Curve.S to true,
+        )
         val loaded = DisplayStore.resolve { stored[it] }
-        assertEquals(setOf(Curve.AX, Curve.V), loaded.visible)
+        assertEquals(setOf(Curve.AX, Curve.V, Curve.S), loaded.visible)
         assertEquals(listOf(View.BARBELL), loaded.repairedViews)
     }
 
     @Test
-    fun allStoredOffGivesFirstStartForBothViews() {
+    fun allStoredOffGivesFirstStartForAllViewsWithCurves() {
         val loaded = DisplayStore.resolve { false }
         assertEquals(DisplayStore.FIRST_START, loaded.visible)
-        assertEquals(listOf(View.DEFAULT, View.BARBELL), loaded.repairedViews)
+        assertEquals(listOf(View.DEFAULT, View.BARBELL, View.JUMP), loaded.repairedViews)
+    }
+
+    @Test
+    fun installationBeforeStory53GetsReaktivsprungCurve() {
+        // Version 57 stored all curves but AABS and S
+        val stored = mapOf(Curve.AX to false, Curve.AY to false, Curve.AZ to false, Curve.ARES to true, Curve.V to true)
+        val loaded = DisplayStore.resolve { stored[it] }
+        assertEquals(setOf(Curve.ARES, Curve.V, Curve.S), loaded.visible)
+        assertEquals(listOf(Curve.AABS, Curve.S), loaded.notStored)
+        assertTrue(loaded.repairedViews.isEmpty())
+    }
+
+    @Test
+    fun curveOutsideTheChartIsNeverVisible() {
+        // A dev build of version 58 may have stored |a| as visible
+        val loaded = DisplayStore.resolve { if (it == Curve.AABS) true else null }
+        assertTrue(Curve.AABS !in loaded.visible)
+        assertTrue(Curve.S in loaded.visible)
     }
 }

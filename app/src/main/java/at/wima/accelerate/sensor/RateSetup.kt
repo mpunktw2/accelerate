@@ -33,15 +33,18 @@ sealed class RateResult {
  * Sequence of commands for setting the rate, as a state machine; the BLE client executes the actions (one GATT
  * operation at a time) and reports confirmations, replies and deadlines. Pure Kotlin (pattern [ConnectRetry]).
  *
- * On connect: read rate before (log only) → (unlock) → write rate → (save) → read rate back → read bandwidth (log
- * only). On a change while connected: (unlock) → write rate → (save) → read rate back.
- * A failed rate step ends the rate part; reading the bandwidth still follows (R4). It always ends with [Action.Finished].
+ * On connect: read rate before (log only) → (unlock) → write rate → (save) → read rate back → [write bandwidth] →
+ * read bandwidth. On a change while connected: (unlock) → write rate → (save) → read rate back → [write bandwidth →
+ * read bandwidth]. With [bandwidthCode] (Story 53) register 0x1F is written and read back, never saved, no unlock.
+ * A failed rate step ends the rate part; the bandwidth steps still follow (R4). It always ends with [Action.Finished].
  */
 class RateSetup(
     private val rate: SampleRate,
     onConnect: Boolean,
     unlock: Boolean = RATE_UNLOCK,
     save: Boolean = RATE_SAVE,
+    /** Bandwidth code to write to 0x1F (Story 53); null = only read on connect. */
+    val bandwidthCode: Int? = null,
 ) {
     enum class Step(val key: String, val rateStep: Boolean) {
         READ_BEFORE("read_before", false),
@@ -49,6 +52,7 @@ class RateSetup(
         WRITE_RATE("write_rate", true),
         SAVE("save", true),
         READ_RATE("read_rate", true),
+        WRITE_BANDWIDTH("write_bandwidth", false),
         READ_BANDWIDTH("read_bandwidth", false),
     }
 
@@ -71,7 +75,8 @@ class RateSetup(
         add(Step.WRITE_RATE)
         if (save) add(Step.SAVE)
         add(Step.READ_RATE)
-        if (onConnect) add(Step.READ_BANDWIDTH)
+        if (bandwidthCode != null) add(Step.WRITE_BANDWIDTH)
+        if (onConnect || bandwidthCode != null) add(Step.READ_BANDWIDTH)
     }
     private var index = 0
     private var seq = 0
@@ -84,7 +89,7 @@ class RateSetup(
     var registerBefore: Int? = null
         private set
 
-    /** Bandwidth register read after setting the rate (log only), null when not read. */
+    /** Bandwidth register as read back (after writing it, when [bandwidthCode] is set), null when not read. */
     var bandwidth: Int? = null
         private set
 
@@ -171,9 +176,14 @@ class RateSetup(
             }
             Step.READ_BANDWIDTH -> {
                 bandwidth = value
-                logLines += "bandwidth reg=${hex(SensorCommand.REG_BANDWIDTH)} value=${hex(value)}"
+                val check = when (bandwidthCode) {
+                    null -> ""
+                    value -> " ok"
+                    else -> " mismatch, written ${hex(bandwidthCode)}"
+                }
+                logLines += "bandwidth reg=${hex(SensorCommand.REG_BANDWIDTH)} value=${hex(value)}$check"
             }
-            Step.UNLOCK, Step.WRITE_RATE, Step.SAVE -> Unit // no reply expected
+            Step.UNLOCK, Step.WRITE_RATE, Step.SAVE, Step.WRITE_BANDWIDTH -> Unit // no reply expected
         }
         return next()
     }
@@ -215,6 +225,7 @@ class RateSetup(
         Step.WRITE_RATE -> SensorCommand.setRate(rate)
         Step.SAVE -> SensorCommand.SAVE
         Step.READ_BANDWIDTH -> SensorCommand.readRegister(SensorCommand.REG_BANDWIDTH)
+        Step.WRITE_BANDWIDTH -> SensorCommand.setBandwidth(requireNotNull(bandwidthCode))
     }
 
     companion object {

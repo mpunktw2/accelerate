@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -53,9 +55,11 @@ import androidx.compose.ui.unit.sp
 import at.wima.accelerate.MainActivity.Companion.LOG_TAG
 import at.wima.accelerate.chart.AccelChart
 import at.wima.accelerate.measurement.Curve
+import at.wima.accelerate.measurement.JumpDetector
+import at.wima.accelerate.measurement.JumpTable
 import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.View
-import at.wima.accelerate.measurement.curves
+import at.wima.accelerate.measurement.chartCurves
 import at.wima.accelerate.sensor.Attitude
 import at.wima.accelerate.sensor.SampleRate
 import at.wima.accelerate.sensor.SensorReading
@@ -94,6 +98,9 @@ private const val NO_VALUE = "–"
 
 /** Rate toggles per row in "Rohwerte" (Story 47, F3). */
 private const val RATES_PER_ROW = 3
+
+/** Visible rows of the jump table in "Reaktivsprung" (Story 53, A3, addendum 3: more rows scroll inside). */
+private const val JUMP_ROWS = 5
 
 /**
  * Addendum 1 (Story 47): line height 16 -> 14 sp and no extra gap between the lines of the three columns, so the
@@ -153,14 +160,18 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionLabel: String, actio
             Column(modifier = Modifier.fillMaxSize()) {
                 Header(ui, versionLabel, actions)
                 when (ui.view) {
-                    View.DEFAULT, View.BARBELL -> AccelChart(
+                    View.DEFAULT, View.BARBELL, View.JUMP -> AccelChart(
                         recording = recording,
                         version = ui.chartVersion,
                         visible = ui.visible,
                         viewport = ui.viewport,
                         yRange = ui.yRange,
                         yTitle = stringResource(
-                            if (ui.view == View.BARBELL) R.string.axis_velocity else R.string.axis_acceleration,
+                            when (ui.view) {
+                                View.BARBELL -> R.string.axis_velocity
+                                View.JUMP -> R.string.axis_distance
+                                else -> R.string.axis_acceleration
+                            },
                         ),
                         xTitle = stringResource(R.string.axis_time),
                         gesturesEnabled = !ui.measuring && recording?.durationS() != null,
@@ -322,7 +333,8 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
             PrimaryButton(
                 stringResource(startText),
                 actions.onStartStop,
-                enabled = !ui.calibrationRunning && !ui.startPending,
+                // Story 53, A1: no start while rate and bandwidth of the view are being written
+                enabled = !ui.calibrationRunning && !ui.startPending && !(ui.rateChangeRunning && !ui.measuring),
                 modifier = Modifier.weight(1f),
             )
             ShareButton(
@@ -348,13 +360,18 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
         )
     }
     if (ui.view == View.RAW) RateSelection(ui, actions)
-    val curves = ui.view.curves
+    if (ui.view == View.JUMP) JumpList(ui.jumps)
+    val curves = ui.view.chartCurves
     if (curves.isEmpty()) return
     // Flexible space: the toggles sit at the bottom of the bar
     Spacer(modifier = Modifier.weight(1f))
     CurvesHeading(
         stringResource(
-            if (ui.view == View.BARBELL) R.string.curves_heading_velocity else R.string.curves_heading_acceleration,
+            when (ui.view) {
+                View.BARBELL -> R.string.curves_heading_velocity
+                View.JUMP -> R.string.curves_heading_distance
+                else -> R.string.curves_heading_acceleration
+            },
         ),
     )
     // Addendum 1: Default in two rows (X Y Z, then XYZ over the full width); Hanteltraining one row (Z)
@@ -372,6 +389,44 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+    }
+}
+
+/**
+ * Story 53, addenda 2 and 3: table of all jumps, newest on top. Head in two lines (name, unit) stays; the rows
+ * scroll inside an area of [JUMP_ROWS] lines (the rest of the bar does not move). A new jump, the stop and a restore
+ * bring the list back to the top. Nothing before the first jump.
+ */
+@Composable
+private fun JumpList(jumps: List<JumpDetector.Jump>) {
+    if (jumps.isEmpty()) return
+    Spacer(modifier = Modifier.height(8.dp))
+    JumpRow(listOf("Nr", "Kontakt", "Flug", "Höhe"), MonoBold)
+    JumpRow(listOf("", "[ms]", "[ms]", "[cm]"), MonoStyle)
+    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Divider))
+    val scroll = rememberScrollState()
+    // New list (live jump, recompute after stop or restore): newest on top again
+    LaunchedEffect(jumps.size, jumps.last()) { scroll.scrollTo(0) }
+    val areaHeight = with(LocalDensity.current) { (MonoStyle.lineHeight * JUMP_ROWS).toDp() }
+    Column(modifier = Modifier.fillMaxWidth().height(areaHeight).verticalScroll(scroll)) {
+        for (row in JumpTable.rows(jumps)) {
+            JumpRow(listOf(row.nr, row.contactMs, row.flightMs, row.heightCm), MonoStyle)
+        }
+    }
+}
+
+/** Column weights of the jump table: Nr, Kontakt, Flug, Höhe. */
+private val JUMP_COLUMNS = floatArrayOf(0.6f, 1.2f, 1.0f, 1.0f)
+
+@Composable
+private fun JumpRow(cells: List<String>, style: TextStyle) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        for ((k, text) in cells.withIndex()) {
+            Text(
+                text, style = style, color = Anthracite, maxLines = 1, softWrap = false,
+                textAlign = TextAlign.End, modifier = Modifier.weight(JUMP_COLUMNS[k]),
+            )
         }
     }
 }
@@ -435,6 +490,8 @@ private fun StatisticsLines(ui: UiState) {
         }
         Text(stringResource(R.string.raw_heading_statistics), style = MonoBold, color = Anthracite)
         ValueLine(R.string.rate_selected, rateText(ui), bold = ui.rateState is RateState.NotTaken || ui.rateState == RateState.NotConfirmed)
+        // Story 53: 0x1F as read back last (display only)
+        ValueLine(R.string.raw_bandwidth, ui.bandwidthRead?.let { String.format(Locale.ROOT, "0x%02X", it) } ?: NO_VALUE)
         if (stats == null) {
             Text(NO_VALUE, style = MonoStyle, color = Anthracite)
         } else {

@@ -25,7 +25,7 @@ data class ExportInfo(
     /** Selected rate as shown under "Rate gewählt", e.g. "50 Hz" or "50 Hz – nicht bestätigt". */
     val rateText: String,
     val sensorAddress: String,
-    /** Bandwidth register 0x1F as read on connect; null when it was not read. */
+    /** Bandwidth register 0x1F as read back last before the start; null when it was not read. */
     val bandwidthRegister: Int?,
     /** Calibration used for the Default curves; ignored in other views. */
     val calibration: AxisCalibration?,
@@ -57,6 +57,7 @@ object CsvExport {
     private fun fileKey(view: View): String = when (view) {
         View.DEFAULT -> "default"
         View.BARBELL -> "hanteltraining"
+        View.JUMP -> "reaktivsprung"
         View.RAW -> throw IllegalArgumentException("no measurement in view ${view.key}")
     }
 
@@ -135,6 +136,7 @@ object CsvExport {
                 head("Kalibrierung", "nicht verwendet")
                 head("Geschwindigkeit", velocityText())
             }
+            View.JUMP -> head("Kalibrierung", "nicht verwendet")
             View.RAW -> throw IllegalArgumentException("no measurement in view ${info.view.key}")
         }
         head("Ende", info.endText)

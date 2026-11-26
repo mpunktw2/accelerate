@@ -21,8 +21,8 @@ class ViewTest {
 
     @Test
     fun orderAndFirstStart() {
-        assertEquals(listOf("default", "barbell", "raw"), View.entries.map { it.key })
-        assertEquals(listOf(R.string.view_default, R.string.view_barbell, R.string.view_raw), View.entries.map { it.label })
+        assertEquals(listOf("default", "barbell", "jump", "raw"), View.entries.map { it.key })
+        assertEquals(listOf(R.string.view_default, R.string.view_barbell, R.string.view_jump, R.string.view_raw), View.entries.map { it.label })
         assertEquals(View.DEFAULT, View.FIRST_START)
     }
 }

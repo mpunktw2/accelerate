@@ -98,3 +98,6 @@ All files under `claude/` are versioned.
 - Kein Commit – das macht Manfred nach der Abnahme.
 - Vom Testgerät geholte Messdateien liegen in claude/daten/ (von Git ignoriert);
   Claude Code darf sie von S20 und Tab A selbst holen (siehe Device).
+- Praxistermine dienen dem Datensammeln. Algorithmen werden gegen aufgezeichnete CSVs entwickelt; ausgewählte
+  CSVs liegen als Testdaten unter den Test-Ressourcen und werden in Unit-Tests verwendet. Sensor-interne
+  Einstellungen (Rate, 0x1F) werden einmal gezielt gemessen.

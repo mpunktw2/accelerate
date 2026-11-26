@@ -10,6 +10,7 @@ import at.wima.accelerate.R
 enum class View(val key: String, @StringRes val label: Int) {
     DEFAULT("default", R.string.view_default),
     BARBELL("barbell", R.string.view_barbell),
+    JUMP("jump", R.string.view_jump),
     RAW("raw", R.string.view_raw),
     ;
 

@@ -32,4 +32,6 @@ fun Curve.color(): Color = when (this) {
     Curve.AZ -> Color(0xFF1D4ED8)
     Curve.ARES -> Color(0xFF1F2933)
     Curve.V -> Color(0xFF1D4ED8)
+    Curve.AABS -> Color(0xFF1F2933) // Reaktivsprung |a|: not drawn (Story 53, addendum 1)
+    Curve.S -> Color(0xFF1D4ED8) // Reaktivsprung distance: like Z
 }
