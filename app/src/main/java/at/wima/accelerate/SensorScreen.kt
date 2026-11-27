@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import at.wima.accelerate.MainActivity.Companion.LOG_TAG
 import at.wima.accelerate.chart.AccelChart
+import at.wima.accelerate.chart.ChartCursor
 import at.wima.accelerate.chart.HintLine
 import at.wima.accelerate.chart.YAxis
 import at.wima.accelerate.measurement.Curve
@@ -136,6 +137,10 @@ class ScreenActions(
     val onZoom: (Double, Double) -> Unit,
     val onPan: (Double) -> Unit,
     val onResetView: () -> Unit,
+    val onCursorSet: (Double) -> Unit,
+    val onCursorMove: (Double) -> Unit,
+    val onCursorDragEnd: () -> Unit,
+    val onCursorHide: () -> Unit,
     val onSelectView: (View) -> Unit,
     val onSelectRate: (SampleRate) -> Unit,
     val onShare: () -> Unit,
@@ -194,6 +199,12 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionLabel: String, actio
                         } else {
                             emptyList()
                         },
+                        cursorS = ui.cursorS,
+                        cursorRows = cursorRows(ui, recording),
+                        onCursorSet = actions.onCursorSet,
+                        onCursorMove = actions.onCursorMove,
+                        onCursorDragEnd = actions.onCursorDragEnd,
+                        onCursorHide = actions.onCursorHide,
                     )
                     View.RAW -> RawValuesView(ui, Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp))
                 }
@@ -218,6 +229,17 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionLabel: String, actio
         }
         SideBar(ui, actions)
     }
+}
+
+/** Story 63: rows of the value box; empty without a line or a stopped curve. Names as on the curve toggles. */
+@Composable
+private fun cursorRows(ui: UiState, recording: Recording?): List<ChartCursor.Row> {
+    val names = ui.view.chartCurves.associateWith { stringResource(it.buttonLabel) }
+    val t = ui.cursorS ?: return emptyList()
+    val rec = recording ?: return emptyList()
+    val rate = rec.rateHz() ?: return emptyList()
+    if (ui.measuring || rec.size == 0) return emptyList()
+    return ChartCursor.rows(t, rec, rate, ui.visible, ui.view, ui.jumps, names)
 }
 
 /** Header (all views): profile button, message line (one line, "…"), logo (tooltip with name and version). */

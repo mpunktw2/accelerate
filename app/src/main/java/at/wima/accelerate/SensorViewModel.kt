@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import at.wima.accelerate.MainActivity.Companion.LOG_TAG
+import at.wima.accelerate.chart.ChartCursor
 import at.wima.accelerate.chart.DrawTiming
 import at.wima.accelerate.chart.TimeViewport
 import at.wima.accelerate.chart.YAxis
@@ -94,6 +95,8 @@ data class UiState(
     val bandwidthRead: Int? = null,
     /** Reaktivsprung: jumps of the current or last measurement, in order (Story 53, part B). */
     val jumps: List<JumpDetector.Jump> = emptyList(),
+    /** Story 63: value line at this time in s (snapped to a sample, i / rate); null = no line. Not saved. */
+    val cursorS: Double? = null,
     /** Story 50: a stopped measurement with a rate (>= 2 samples) can be shared. */
     val shareAvailable: Boolean = false,
     /** The CSV file is being written in the background. */
@@ -585,6 +588,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         // Story 62, rule 3: the previous measurement disappears from the screen, so also from the file
         deleteLastMeasurement("start")
         DrawTiming.reset()
+        clearCursor("start")
         ui = ui.copy(
             measuring = true,
             jumps = emptyList(),
@@ -931,6 +935,60 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         ui = ui.copy(viewport = TimeViewport.full(duration), chartVersion = ui.chartVersion + 1)
     }
 
+    // ------------------------------------------------------------------ value line (Story 63)
+
+    /** Tap in the chart: line at the sample nearest to [t]. */
+    fun setCursor(t: Double) {
+        val i = cursorIndex(t, "set") ?: return
+        val ts = i / recording!!.rateHz()!!
+        ui = ui.copy(cursorS = ts)
+        Log.i(LOG_TAG, String.format(Locale.ROOT, "CURSOR set t=%.3f i=%d", ts, i))
+    }
+
+    /** Drag of the line: follows the finger, snapped to samples; logged at the end ([endCursorDrag]). */
+    fun moveCursor(t: Double) {
+        if (ui.cursorS == null) return
+        val i = cursorIndex(t, "move") ?: return
+        val ts = i / recording!!.rateHz()!!
+        if (ts != ui.cursorS) ui = ui.copy(cursorS = ts)
+    }
+
+    fun endCursorDrag() {
+        val t = ui.cursorS ?: return
+        val rate = recording?.rateHz() ?: return
+        Log.i(LOG_TAG, String.format(Locale.ROOT, "CURSOR move t=%.3f i=%d", t, Math.round(t * rate)))
+    }
+
+    /** Tap on the line. */
+    fun hideCursor() {
+        val t = ui.cursorS ?: return
+        ui = ui.copy(cursorS = null)
+        Log.i(LOG_TAG, String.format(Locale.ROOT, "CURSOR hide t=%.3f", t))
+    }
+
+    /** Start of a measurement and change of the view remove the line (rule 4). */
+    private fun clearCursor(reason: String) {
+        if (ui.cursorS == null) return
+        ui = ui.copy(cursorS = null)
+        Log.i(LOG_TAG, "CURSOR clear reason=$reason")
+    }
+
+    /** Sample index for the line at [t]; null (logged) while measuring or without a stopped curve. */
+    private fun cursorIndex(t: Double, action: String): Int? {
+        val rec = recording
+        val rate = rec?.rateHz()
+        val reason = when {
+            ui.measuring -> "measuring"
+            rec == null || rate == null -> "no_curve"
+            else -> null
+        }
+        if (reason != null) {
+            Log.i(LOG_TAG, "CURSOR $action ignored reason=$reason")
+            return null
+        }
+        return ChartCursor.index(t, rate!!, rec!!.size)
+    }
+
     /** Duration of the stopped measurement; null while measuring or without a curve (no zoom then). */
     private fun stoppedDuration(): Double? = if (ui.measuring) null else recording?.durationS()
 
@@ -984,6 +1042,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         )
         // Story 62, rule 3: the discarded curve must not come back after a restart
         if (discarded) deleteLastMeasurement("view_change")
+        clearCursor("view_change")
         ui = ui.copy(
             view = view,
             jumps = emptyList(),

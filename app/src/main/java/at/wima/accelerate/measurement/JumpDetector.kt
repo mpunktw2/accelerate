@@ -28,6 +28,21 @@ class JumpDetector(private val rateHz: Double) {
         val heightCm: Double get() = G * flightS * flightS / 8.0 * 100.0
     }
 
+    /** Phase of a jump at a time (Story 63); [sinceS] from the start of the phase, the duration is the table value. */
+    sealed class Phase {
+        abstract val jump: Jump
+
+        class Drop(override val jump: Jump) : Phase()
+
+        class Contact(override val jump: Jump, val sinceS: Double) : Phase() {
+            val durationS: Double get() = jump.contactS
+        }
+
+        class Flight(override val jump: Jump, val sinceS: Double) : Phase() {
+            val durationS: Double get() = jump.flightS
+        }
+    }
+
     sealed class Event {
         class Detected(val jump: Jump) : Event()
 
@@ -233,7 +248,7 @@ class JumpDetector(private val rateHz: Double) {
          */
         fun dropPhase(landingS: Double): List<Pair<Double, Double>> {
             val h0 = JUMP_DROP_HEIGHT_CM / 100.0
-            val fall = sqrt(2.0 * h0 / G)
+            val fall = dropFallS()
             return (0..DROP_SEGMENTS).map { k ->
                 val tau = fall * k / DROP_SEGMENTS
                 landingS - fall + tau to (h0 - G / 2.0 * tau * tau) * 100.0
@@ -253,6 +268,26 @@ class JumpDetector(private val rateHz: Double) {
                 val tau = i / rateHz - jump.takeoffS
                 set(i, G / 2.0 * tau * (flight - tau) * 100.0)
             }
+        }
+
+        /** Fall time of the drawn drop phase: sqrt(2·h0/g) ≈ 0.143 s for [JUMP_DROP_HEIGHT_CM]. */
+        fun dropFallS(): Double = sqrt(2.0 * JUMP_DROP_HEIGHT_CM / 100.0 / G)
+
+        /**
+         * Phase of a jump at time [t] in s (Story 63): drop phase `landing1 − fall ≤ t < landing1` (drawn only),
+         * contact `landing1 ≤ t < takeoff`, flight `takeoff ≤ t ≤ landing2`; null outside all jumps. The first jump
+         * that matches wins (jumps are at least the lock time apart, so they do not overlap).
+         */
+        fun phaseAt(jumps: List<Jump>, t: Double): Phase? {
+            val fall = dropFallS()
+            for (j in jumps) {
+                when {
+                    t >= j.landing1S - fall && t < j.landing1S -> return Phase.Drop(j)
+                    t >= j.landing1S && t < j.takeoffS -> return Phase.Contact(j, t - j.landing1S)
+                    t >= j.takeoffS && t <= j.landing2S -> return Phase.Flight(j, t - j.takeoffS)
+                }
+            }
+            return null
         }
 
         /** Height in cm for all [size] samples: 0 outside the flights of [jumps]. */

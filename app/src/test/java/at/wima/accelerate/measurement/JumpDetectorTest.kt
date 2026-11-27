@@ -168,6 +168,33 @@ class JumpDetectorTest {
     }
 
     @Test
+    fun phaseOfAJumpAtATime() {
+        // Tim 18-51-18: 16.365/16.579/16.962 · 23.905/24.121/24.551
+        val jumps = jumps("accelerate_2026-11-26_18-51-18_reaktivsprung_200Hz.csv")
+        val j1 = jumps[0]
+        val j2 = jumps[1]
+        val fall = JumpDetector.dropFallS()
+        assertEquals("before the first jump", null, JumpDetector.phaseAt(jumps, 10.0))
+        assertEquals("just before the drop phase", null, JumpDetector.phaseAt(jumps, j1.landing1S - fall - 0.001))
+        val drop = JumpDetector.phaseAt(jumps, j1.landing1S - 0.05)
+        assertTrue("drop phase: $drop", drop is JumpDetector.Phase.Drop && drop.jump.number == 1)
+        val contactStart = JumpDetector.phaseAt(jumps, j1.landing1S) as JumpDetector.Phase.Contact
+        assertEquals(0.0, contactStart.sinceS, 1e-9)
+        assertEquals(j1.contactS, contactStart.durationS, 0.0)
+        val contactMiddle = JumpDetector.phaseAt(jumps, j1.landing1S + 0.1) as JumpDetector.Phase.Contact
+        assertEquals(0.1, contactMiddle.sinceS, 1e-9)
+        val flightStart = JumpDetector.phaseAt(jumps, j1.takeoffS) as JumpDetector.Phase.Flight
+        assertEquals("flight starts with the takeoff", 0.0, flightStart.sinceS, 0.0)
+        assertEquals(0.383, flightStart.durationS, TOLERANCE_S)
+        val flightEnd = JumpDetector.phaseAt(jumps, j1.landing2S) as JumpDetector.Phase.Flight
+        assertEquals(flightEnd.durationS, flightEnd.sinceS, 1e-9)
+        assertEquals("after the jump", null, JumpDetector.phaseAt(jumps, j1.landing2S + 0.001))
+        assertEquals("between two jumps", null, JumpDetector.phaseAt(jumps, 20.0))
+        val second = JumpDetector.phaseAt(jumps, j2.takeoffS + 0.2)
+        assertTrue("flight of jump 2: $second", second is JumpDetector.Phase.Flight && second.jump.number == 2)
+    }
+
+    @Test
     fun heightFromFlightTime() {
         // g · t² / 8 with t = 0.4 s: 9.81 · 0.16 / 8 = 0.1962 m
         assertEquals(19.62, JumpDetector.Jump(1, 0.0, 0.3, 0.7).heightCm, 1e-9)

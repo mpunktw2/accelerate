@@ -1,6 +1,6 @@
-# Story 53 – Bericht 6: Profil „Reaktivsprung“ (Version 58)
+# Story 53 – Bericht 6: Profil „Reaktivsprung“ (Version 59)
 
-Stand 26.11.2026 · main · nicht committet
+Stand 26.11.2026 · main · Teil A, B und Nachträge 1–3 in Version 58 committet; Nachtrag 5 = Version 59, committet
 
 ## Teil A – Profil und Sensor-Einstellungen
 
