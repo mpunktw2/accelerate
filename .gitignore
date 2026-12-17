@@ -23,3 +23,6 @@ Thumbs.db
 
 # Story 62: CSV files fetched from the test device by the owner (not versioned)
 /claude/daten/
+
+# Story 60: personal Claude Code settings (not versioned)
+.claude/settings.local.json

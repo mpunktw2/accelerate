@@ -30,8 +30,8 @@ android {
         minSdk = 30
         targetSdk = 37
         // versionCode = N, consecutive per story commit
-        versionCode = 60
-        versionName = "60"
+        versionCode = 61
+        versionName = "61"
     }
 
     signingConfigs {
