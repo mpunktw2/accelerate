@@ -44,4 +44,42 @@ class CurveVisibilityTest {
         assertEquals(setOf(Curve.AY, Curve.V, Curve.S), ok.visible)
         assertTrue(ok.repairedViews.isEmpty())
     }
+
+    // ------------------------------------------------------------------ Story 72: v or P in Hanteltraining
+
+    private fun selected(s: CurveVisibility.Select): Set<Curve> = (s as CurveVisibility.Select.Changed).visible
+
+    @Test
+    fun selectSwitchesBetweenVAndP() {
+        val others = setOf(Curve.AX, Curve.S)
+        assertEquals(others + Curve.P, selected(CurveVisibility.select(others + Curve.V, Curve.P)))
+        assertEquals(others + Curve.V, selected(CurveVisibility.select(others + Curve.P, Curve.V)))
+    }
+
+    @Test
+    fun selectingTheSelectedChangesNothing() {
+        assertSame(CurveVisibility.Select.AlreadySelected, CurveVisibility.select(setOf(Curve.ARES, Curve.P), Curve.P))
+    }
+
+    @Test
+    fun repairKeepsOneCurveInAnExclusiveViewOnly() {
+        val r = CurveVisibility.repair(setOf(Curve.AX, Curve.AY, Curve.V, Curve.P, Curve.S), DisplayStoreFirstStart)
+        assertEquals(setOf(Curve.AX, Curve.AY, Curve.V, Curve.S), r.visible)
+        assertEquals(listOf(View.BARBELL), r.narrowedViews)
+        assertTrue(r.repairedViews.isEmpty())
+        // Default with several visible curves stays as it is
+        val d = CurveVisibility.repair(setOf(Curve.AX, Curve.AY, Curve.AZ, Curve.V, Curve.S), DisplayStoreFirstStart)
+        assertEquals(setOf(Curve.AX, Curve.AY, Curve.AZ, Curve.V, Curve.S), d.visible)
+        assertTrue(d.narrowedViews.isEmpty())
+    }
+
+    @Test
+    fun onlyHanteltrainingIsExclusive() {
+        assertEquals(listOf(View.BARBELL), View.entries.filter { it.exclusiveCurves })
+        assertEquals(listOf(Curve.V, Curve.P), View.BARBELL.chartCurves)
+    }
+
+    private companion object {
+        val DisplayStoreFirstStart = setOf(Curve.ARES, Curve.V, Curve.S)
+    }
 }

@@ -25,13 +25,21 @@ val ChartGrid = Color(0xFFEFE6E0)
 val ChartZeroLine = Color(0xFFA39185)
 val ChartLabel = Color(0xFF52606D)
 
-/** Curve colours (fixed, used nowhere else): X orange, Y green, Z blue, XYZ anthracite; v (Hanteltraining) blue. */
+/** Story 72: power curve P (Hanteltraining); change here only. */
+val PowerGreen = Color(0xFF2B8A3E)
+
+/** Story 72: cover over the chart behind the number pad (anthracite, 28 %). */
+val Scrim = Color(0x471F2933)
+
+/** Curve colours (fixed, used nowhere else): X orange, Y green, Z blue, XYZ anthracite; v (Hanteltraining) blue, P green. */
 fun Curve.color(): Color = when (this) {
     Curve.AX -> Color(0xFFC2410C)
     Curve.AY -> Color(0xFF2B8A3E)
     Curve.AZ -> Color(0xFF1D4ED8)
     Curve.ARES -> Color(0xFF1F2933)
     Curve.V -> Color(0xFF1D4ED8)
+    Curve.F -> Color(0xFF1D4ED8) // Hanteltraining specific force: not drawn (Story 72)
+    Curve.P -> PowerGreen
     Curve.AABS -> Color(0xFF1F2933) // Reaktivsprung |a|: not drawn (Story 53, addendum 1)
     Curve.S -> Color(0xFF1D4ED8) // Reaktivsprung distance: like Z
 }

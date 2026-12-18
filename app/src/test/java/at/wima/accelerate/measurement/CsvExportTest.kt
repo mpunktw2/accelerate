@@ -31,21 +31,22 @@ class CsvExportTest {
         bandwidthRegister = 4,
         calibration = calibration,
         curveLabels = when (view) {
-            View.BARBELL -> listOf("Z")
+            View.BARBELL -> listOf("v", "f", "P")
             View.JUMP -> listOf("XYZ", "Z")
             else -> listOf("X", "Y", "Z", "XYZ")
         },
         endText = "Stopp",
+        weight = if (view == View.BARBELL) Weight(4250) else null,
     )
 
-    /** Barbell recording at 50 Hz: sample i has ax = i / 100 and vertical −i / 1000. */
+    /** Barbell recording at 50 Hz: sample i has ax = i / 100, v = −i / 1000, f = 10 + 2 i and P = 42,5 kg · f · v. */
     private fun barbell(n: Int): Recording {
         val r = Recording(View.BARBELL.curves)
         for (i in 0 until n) {
             r.add(
                 reading(i * 20 * ms, ax = i / 100.0, ay = -0.02, az = 1.0, wx = 0.061, wy = -0.183, wz = 0.0,
                     roll = 1.329, pitch = -0.698, yaw = -126.211),
-                doubleArrayOf(-i / 1000.0),
+                doubleArrayOf(-i / 1000.0, 10.0 + 2 * i, Power.of(42.5, 10.0 + 2 * i, -i / 1000.0)),
             )
         }
         return r
@@ -111,21 +112,25 @@ class CsvExportTest {
                 "Sensor;E3:17:5F:C3:71:CA",
                 "Bandbreite (Register 0x1F);0x04",
                 "Kalibrierung;nicht verwendet",
+                "Gewicht;42,5 kg",
                 "Geschwindigkeit;v senkrecht = Summe (a·u − g_Ruhe) · 9,80665 m/s² · Δt mit Δt = 1/Rate gewählt, " +
                     "0 in jeder Ruhe und vor der ersten Ruhe, 0 ab Drehrate ≥ 1990 °/s auf einer Achse bis zur nächsten Ruhe, " +
                     "u aus Roll/Pitch (Z-Y-X), " +
                     "Ruhe = |w| < 100 °/s und ||a| − 1 g| < 0,10 g für mindestens 0,25 s, " +
                     "g_Ruhe = Mittel von a·u über die letzte Ruhe",
+                "Leistung;P = m · f · v mit m = Gewicht, f = 9,80665 m/s² · (a·u − g_Ruhe + 1), " +
+                    "vor der ersten Ruhe f = 9,80665 m/s² · a·u; P = 0, wo v = 0",
                 "Ende;Stopp",
                 "",
-                "i;t_s;empfang_s;ax_g;ay_g;az_g;wx_dps;wy_dps;wz_dps;roll_deg;pitch_deg;yaw_deg;v_m/s",
-                "0;0,0000;0,0000;0,00000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;0,00000",
-                "1;0,0200;0,0200;0,01000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;-0,00100",
-                "2;0,0400;0,0400;0,02000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;-0,00200",
+                "i;t_s;empfang_s;ax_g;ay_g;az_g;wx_dps;wy_dps;wz_dps;roll_deg;pitch_deg;yaw_deg;v_m/s;f_m/s2;P_W",
+                "0;0,0000;0,0000;0,00000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;0,00000;10,00000;0,0",
+                "1;0,0200;0,0200;0,01000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;-0,00100;12,00000;-0,5",
+                "2;0,0400;0,0400;0,02000;-0,02000;1,00000;0,061;-0,183;0,000;1,329;-0,698;-126,211;-0,00200;14,00000;-1,2",
             ),
             lines,
         )
-        assertEquals(14 + 3, result.lines)
+        // Story 72: two more head lines (Gewicht, Leistung)
+        assertEquals(16 + 3, result.lines)
         assertEquals(0, result.nonFinite)
     }
 
@@ -170,7 +175,7 @@ class CsvExportTest {
     fun indexTimeComesFromTheRateNotFromBundledArrivals() {
         // 4 samples, the middle two arrive together
         val r = Recording(View.BARBELL.curves)
-        for (a in listOf(0L, 40L, 40L, 60L)) r.add(reading(a * ms), doubleArrayOf(0.0))
+        for (a in listOf(0L, 40L, 40L, 60L)) r.add(reading(a * ms), doubleArrayOf(0.0, 0.0, 0.0))
         val (text, _) = csv(info(View.BARBELL), r)
         val rows = text.split("\r\n").filter { it.matches(Regex("^\\d+;.*")) }
         assertEquals(listOf("0;0,0000;0,0000", "1;0,0200;0,0400", "2;0,0400;0,0400", "3;0,0600;0,0600"),
@@ -209,8 +214,8 @@ class CsvExportTest {
         assertEquals("NaN", CsvExport.fixed(Double.NaN, 3))
         assertEquals("NaN", CsvExport.fixed(Double.POSITIVE_INFINITY, 3))
         val r = Recording(View.BARBELL.curves)
-        r.add(reading(0L), doubleArrayOf(Double.NaN))
-        r.add(reading(20 * ms), doubleArrayOf(0.0))
+        r.add(reading(0L), doubleArrayOf(Double.NaN, 0.0, 0.0))
+        r.add(reading(20 * ms), doubleArrayOf(0.0, 0.0, 0.0))
         assertEquals(1, csv(info(View.BARBELL), r).second.nonFinite)
     }
 

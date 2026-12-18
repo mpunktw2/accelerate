@@ -4,11 +4,13 @@ import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -39,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -62,6 +65,7 @@ import at.wima.accelerate.measurement.JumpDetector
 import at.wima.accelerate.measurement.JumpTable
 import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.View
+import at.wima.accelerate.measurement.WeightEntry
 import at.wima.accelerate.measurement.chartCurves
 import at.wima.accelerate.sensor.Attitude
 import at.wima.accelerate.sensor.SampleRate
@@ -75,11 +79,14 @@ import at.wima.accelerate.ui.PrimaryButton
 import at.wima.accelerate.ui.ProfileButton
 import at.wima.accelerate.ui.InfoTooltip
 import at.wima.accelerate.ui.SecondaryButton
+import at.wima.accelerate.ui.NumberPadKey
 import at.wima.accelerate.ui.ShareButton
 import at.wima.accelerate.ui.StatusBlock
+import at.wima.accelerate.ui.WeightButton
 import at.wima.accelerate.ui.theme.Anthracite
 import at.wima.accelerate.ui.theme.Divider
 import at.wima.accelerate.ui.theme.Muted
+import at.wima.accelerate.ui.theme.Scrim
 import at.wima.accelerate.ui.theme.SurfaceWhite
 import at.wima.accelerate.ui.theme.TextSecondary
 import at.wima.accelerate.ui.theme.color
@@ -144,6 +151,11 @@ class ScreenActions(
     val onSelectView: (View) -> Unit,
     val onSelectRate: (SampleRate) -> Unit,
     val onShare: () -> Unit,
+    /** Story 72: weight of the barbell and its number pad. */
+    val onOpenWeight: () -> Unit,
+    val onWeightKey: (Char) -> Unit,
+    val onConfirmWeight: () -> Unit,
+    val onCancelWeight: () -> Unit,
 )
 
 /** Landscape layout: chart (large) on the left, narrow bar with status and buttons on the right. */
@@ -166,47 +178,54 @@ fun SensorScreen(ui: UiState, recording: Recording?, versionLabel: String, actio
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Header(ui, versionLabel, actions)
-                when (ui.view) {
-                    View.DEFAULT, View.BARBELL, View.JUMP -> AccelChart(
-                        recording = recording,
-                        version = ui.chartVersion,
-                        visible = ui.visible,
-                        viewport = ui.viewport,
-                        // Story 53, addendum 5: room for the drop phase (h0) above lower jumps
-                        yRange = if (ui.view == View.JUMP && ui.jumps.isNotEmpty()) {
-                            ui.yRange.union(YAxis.forData(0.0, JumpDetector.JUMP_DROP_HEIGHT_CM))
-                        } else {
-                            ui.yRange
-                        },
-                        yTitle = stringResource(
-                            when (ui.view) {
-                                View.BARBELL -> R.string.axis_velocity
-                                View.JUMP -> R.string.axis_distance
-                                else -> R.string.axis_acceleration
+                // Story 72: the number pad covers the chart area below the header
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when (ui.view) {
+                        View.DEFAULT, View.BARBELL, View.JUMP -> AccelChart(
+                            recording = recording,
+                            version = ui.chartVersion,
+                            visible = ui.visible,
+                            viewport = ui.viewport,
+                            // Story 53, addendum 5: room for the drop phase (h0) above lower jumps
+                            yRange = if (ui.view == View.JUMP && ui.jumps.isNotEmpty()) {
+                                ui.yRange.union(YAxis.forData(0.0, JumpDetector.JUMP_DROP_HEIGHT_CM))
+                            } else {
+                                ui.yRange
                             },
-                        ),
-                        xTitle = stringResource(R.string.axis_time),
-                        gesturesEnabled = !ui.measuring && recording?.durationS() != null,
-                        onZoom = actions.onZoom,
-                        onPan = actions.onPan,
-                        onReset = actions.onResetView,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 8.dp),
-                        // Story 53, addendum 5: indicated drop from the box before each first landing
-                        hints = if (ui.view == View.JUMP) {
-                            ui.jumps.map { HintLine(Curve.S, JumpDetector.dropPhase(it.landing1S)) }
-                        } else {
-                            emptyList()
-                        },
-                        cursorS = ui.cursorS,
-                        cursorRows = cursorRows(ui, recording),
-                        onCursorSet = actions.onCursorSet,
-                        onCursorMove = actions.onCursorMove,
-                        onCursorDragEnd = actions.onCursorDragEnd,
-                        onCursorHide = actions.onCursorHide,
-                    )
-                    View.RAW -> RawValuesView(ui, Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp))
+                            yTitle = stringResource(
+                                when (ui.view) {
+                                    // Story 72: title of the selected curve (v or P)
+                                    View.BARBELL -> if (Curve.P in ui.visible) R.string.axis_power else R.string.axis_velocity
+                                    View.JUMP -> R.string.axis_distance
+                                    else -> R.string.axis_acceleration
+                                },
+                            ),
+                            xTitle = stringResource(R.string.axis_time),
+                            // Story 72: no zoom, pan or value line while the number pad is open
+                            gesturesEnabled = !ui.measuring && recording?.durationS() != null && ui.weightEntry == null,
+                            onZoom = actions.onZoom,
+                            onPan = actions.onPan,
+                            onReset = actions.onResetView,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 8.dp),
+                            // Story 53, addendum 5: indicated drop from the box before each first landing
+                            hints = if (ui.view == View.JUMP) {
+                                ui.jumps.map { HintLine(Curve.S, JumpDetector.dropPhase(it.landing1S)) }
+                            } else {
+                                emptyList()
+                            },
+                            cursorS = ui.cursorS,
+                            cursorRows = cursorRows(ui, recording),
+                            onCursorSet = actions.onCursorSet,
+                            onCursorMove = actions.onCursorMove,
+                            onCursorDragEnd = actions.onCursorDragEnd,
+                            onCursorHide = actions.onCursorHide,
+                        )
+                        View.RAW -> RawValuesView(ui, Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp))
+                    }
+                    val entry = ui.weightEntry
+                    if (ui.view == View.BARBELL && entry != null) NumberPad(entry, actions)
                 }
             }
             val step = ui.calibrationStep
@@ -400,16 +419,22 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
     if (curves.isEmpty()) return
     // Flexible space: the toggles sit at the bottom of the bar
     Spacer(modifier = Modifier.weight(1f))
+    if (ui.view == View.BARBELL) {
+        // Story 72: weight block in the middle of the free space
+        WeightBlock(ui, actions)
+        Spacer(modifier = Modifier.weight(1f))
+    }
     CurvesHeading(
         stringResource(
             when (ui.view) {
-                View.BARBELL -> R.string.curves_heading_velocity
+                // Story 72: heading of the selected curve (v or P)
+                View.BARBELL -> if (Curve.P in ui.visible) R.string.curves_heading_power else R.string.curves_heading_velocity
                 View.JUMP -> R.string.curves_heading_distance
                 else -> R.string.curves_heading_acceleration
             },
         ),
     )
-    // Addendum 1: Default in two rows (X Y Z, then XYZ over the full width); Hanteltraining one row (Z)
+    // Addendum 1: Default in two rows (X Y Z, then XYZ over the full width); Hanteltraining one row (v P, Story 72)
     val rows = if (ui.view == View.DEFAULT) listOf(curves.filter { it != Curve.ARES }, listOf(Curve.ARES)) else listOf(curves)
     // Story 51: the only curve of a view is always shown; its button is fixed (checked, no reaction)
     val fixed = curves.size == 1
@@ -423,6 +448,96 @@ private fun ColumnScope.SideBarContent(ui: UiState, actions: ScreenActions) {
                     onToggle = if (fixed) null else ({ actions.onToggleCurve(curve) }),
                     modifier = Modifier.weight(1f),
                 )
+            }
+        }
+    }
+}
+
+/** Story 72: "Gewicht der Hantel" and the weight button; locked while measuring or starting. */
+@Composable
+private fun WeightBlock(ui: UiState, actions: ScreenActions) {
+    Text(
+        stringResource(R.string.weight_heading),
+        fontSize = 13.sp,
+        color = TextSecondary,
+        maxLines = 1,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+    )
+    WeightButton(
+        text = stringResource(R.string.weight_value, ui.weight.text()),
+        onClick = actions.onOpenWeight,
+        enabled = !ui.measuring && !ui.startPending,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** Rows of the number pad (Story 72). */
+private val PAD_ROWS = listOf("789", "456", "123", ",0" + SensorViewModel.KEY_BACKSPACE)
+
+/**
+ * Story 72: number pad over the chart. The cover takes every pointer event (a tap beside the card does nothing, F4),
+ * so nothing reaches the chart.
+ */
+@Composable
+private fun NumberPad(entry: WeightEntry, actions: ScreenActions) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Scrim)
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Card(
+            modifier = Modifier.width(300.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = SurfaceWhite, contentColor = Anthracite),
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        ) {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 44.dp) {
+                Row(modifier = Modifier.padding(10.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        for (row in PAD_ROWS) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                for (key in row) {
+                                    val back = key == SensorViewModel.KEY_BACKSPACE
+                                    NumberPadKey(
+                                        label = if (back) stringResource(R.string.key_backspace_symbol) else key.toString(),
+                                        onClick = { actions.onWeightKey(key) },
+                                        description = if (back) stringResource(R.string.key_backspace) else null,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(stringResource(R.string.weight_heading), fontSize = 13.sp, color = TextSecondary, maxLines = 1)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .border(2.dp, Anthracite, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                stringResource(R.string.weight_value, entry.text),
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        PrimaryButton(stringResource(R.string.button_apply), actions.onConfirmWeight, enabled = true, modifier = Modifier.fillMaxWidth())
+                        SecondaryButton(stringResource(R.string.button_cancel), actions.onCancelWeight, modifier = Modifier.fillMaxWidth())
+                    }
+                }
             }
         }
     }

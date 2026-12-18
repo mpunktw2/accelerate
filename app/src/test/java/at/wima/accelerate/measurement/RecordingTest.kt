@@ -86,9 +86,10 @@ class RecordingTest {
     @Test
     fun barbellRecordingHoldsTheVelocity() {
         val r = Recording(View.BARBELL.curves)
-        assertEquals(listOf(Curve.V), r.curves)
-        r.add(reading(0L), doubleArrayOf(0.5))
-        r.add(reading(100_000_000L), doubleArrayOf(-0.3))
+        // Story 72: v, f, P
+        assertEquals(listOf(Curve.V, Curve.F, Curve.P), r.curves)
+        r.add(reading(0L), doubleArrayOf(0.5, 9.8, 196.0))
+        r.add(reading(100_000_000L), doubleArrayOf(-0.3, 9.8, -117.6))
         assertEquals(-0.3, r.value(Curve.V, 1), 1e-12)
         assertEquals(-0.3, r.min(Curve.V)!!, 1e-12)
         assertEquals(0.5, r.max(Curve.V)!!, 1e-12)
@@ -145,7 +146,7 @@ class RecordingTest {
             val v = i.toDouble()
             r.add(
                 reading(i * 20 * ms, 0.1 * v, -0.2 * v, 1.0 + v, 1.5 * v, -2.5 * v, 3.5 * v, 10.0 + v, -20.0 - v, 179.5 - v),
-                doubleArrayOf(v),
+                doubleArrayOf(v, 0.0, 0.0),
             )
         }
         assertEquals(5, r.size)
@@ -173,7 +174,7 @@ class RecordingTest {
     fun rawValuesSurviveGrowing() {
         val n = Recording.INITIAL_CAPACITY * 2 + 3
         val r = Recording(View.BARBELL.curves)
-        for (i in 0 until n) r.add(reading(i * ms, yaw = (i % 360).toDouble()), doubleArrayOf(0.0))
+        for (i in 0 until n) r.add(reading(i * ms, yaw = (i % 360).toDouble()), doubleArrayOf(0.0, 0.0, 0.0))
         assertEquals(n, r.size)
         for (i in listOf(0, Recording.INITIAL_CAPACITY - 1, Recording.INITIAL_CAPACITY, n - 1)) {
             assertEquals((i % 360).toDouble(), r.raw(i, 8), 1e-4)
@@ -183,5 +184,40 @@ class RecordingTest {
     @Test(expected = IllegalArgumentException::class)
     fun rawIndexOutsideIsRefused() {
         rec(listOf(0L)).raw(0, Recording.RAW_COUNT)
+    }
+
+    // ------------------------------------------------------------------ Story 72: P with another weight
+
+    @Test
+    fun withValuesReplacesOnlyThatCurve() {
+        val r = Recording(View.BARBELL.curves)
+        val n = Recording.INITIAL_CAPACITY + 5
+        for (i in 0 until n) {
+            r.add(reading(i * 10 * ms, ax = 0.01 * i, yaw = i.toDouble()), doubleArrayOf(0.1 * i, 9.0 + i, 1000.0 * i))
+        }
+        val p = DoubleArray(n) { 50.0 * it - 10.0 }
+        val copy = r.withValues(Curve.P, p)
+        assertEquals(n, copy.size)
+        for (i in 0 until n) {
+            assertEquals(p[i], copy.value(Curve.P, i), 0.0)
+            assertEquals(java.lang.Double.doubleToRawLongBits(r.value(Curve.V, i)), java.lang.Double.doubleToRawLongBits(copy.value(Curve.V, i)))
+            assertEquals(java.lang.Double.doubleToRawLongBits(r.value(Curve.F, i)), java.lang.Double.doubleToRawLongBits(copy.value(Curve.F, i)))
+            for (k in 0 until Recording.RAW_COUNT) assertEquals(r.raw(i, k), copy.raw(i, k), 0.0)
+            assertEquals(r.arrivalNanos(i), copy.arrivalNanos(i))
+        }
+        // min/max exact anew, also smaller than before
+        assertEquals(-10.0, copy.min(Curve.P)!!, 0.0)
+        assertEquals(50.0 * (n - 1) - 10.0, copy.max(Curve.P)!!, 0.0)
+        assertEquals(r.rateHz(), copy.rateHz())
+        // the original is unchanged
+        assertEquals(1000.0 * (n - 1), r.max(Curve.P)!!, 0.0)
+        assertEquals(1000.0, r.value(Curve.P, 1), 0.0)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun withValuesOfWrongLengthIsRefused() {
+        val r = Recording(View.BARBELL.curves)
+        r.add(reading(0L), doubleArrayOf(0.0, 0.0, 0.0))
+        r.withValues(Curve.P, DoubleArray(2))
     }
 }

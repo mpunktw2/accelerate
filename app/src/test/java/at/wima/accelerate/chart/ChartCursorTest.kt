@@ -15,7 +15,8 @@ import org.junit.Test
 class ChartCursorTest {
 
     private val names = mapOf(
-        Curve.AX to "X", Curve.AY to "Y", Curve.AZ to "Z", Curve.ARES to "XYZ", Curve.V to "Z", Curve.S to "Z",
+        Curve.AX to "X", Curve.AY to "Y", Curve.AZ to "Z", Curve.ARES to "XYZ", Curve.V to "v", Curve.P to "P",
+        Curve.S to "Z",
     )
 
     /** [n] samples at exactly 100 Hz (arrival every 10 ms) with the values of [value] per curve. */
@@ -90,7 +91,7 @@ class ChartCursorTest {
     fun barbellAndJumpRows() {
         val v = recording(View.BARBELL, 100) { _, _ -> 1.954 }
         assertEquals(
-            listOf(ChartCursor.Row(null, "t", "0,500 s"), ChartCursor.Row(Curve.V, "Z", "+1,95 m/s")),
+            listOf(ChartCursor.Row(null, "t", "0,500 s"), ChartCursor.Row(Curve.V, "v", "+1,95 m/s")),
             ChartCursor.rows(0.5, v, 100.0, setOf(Curve.V), View.BARBELL, emptyList(), names),
         )
         // Reaktivsprung: |a| is recorded but not in the box; no jump → no phase row
@@ -119,5 +120,25 @@ class ChartCursorTest {
         assertEquals(ChartCursor.Row(null, "Sprung 2 · Flug", "400 / 400 ms"), rows(1.6).last())
         assertEquals(ChartCursor.Row(Curve.S, "Z", "5,0 cm"), rows(1.3)[1])
         assertEquals("after the jump: no phase row", 2, rows(2.0).size)
+    }
+
+    // ------------------------------------------------------------------ Story 72: power
+
+    @Test
+    fun powerInWholeWattsWithSign() {
+        assertEquals("+1234 W", ChartCursor.format(Curve.P, 1234.4))
+        assertEquals("+0 W", ChartCursor.format(Curve.P, -0.4))
+        assertEquals("+0 W", ChartCursor.format(Curve.P, -0.0))
+        assertEquals("-851 W", ChartCursor.format(Curve.P, -850.6))
+    }
+
+    @Test
+    fun barbellRowShowsTheSelectedCurveOnly() {
+        // v, f, P = 1,5 m/s, 12 m/s², 720 W
+        val r = recording(View.BARBELL, 100) { _, k -> listOf(1.5, 12.0, 720.0)[k] }
+        assertEquals(
+            listOf(ChartCursor.Row(null, "t", "0,500 s"), ChartCursor.Row(Curve.P, "P", "+720 W")),
+            ChartCursor.rows(0.5, r, 100.0, setOf(Curve.P), View.BARBELL, emptyList(), names),
+        )
     }
 }

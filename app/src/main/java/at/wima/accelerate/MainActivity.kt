@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
@@ -109,6 +110,10 @@ class MainActivity : ComponentActivity() {
             onSelectView = viewModel::selectView,
             onSelectRate = viewModel::selectRate,
             onShare = viewModel::shareMeasurement,
+            onOpenWeight = viewModel::openWeightEntry,
+            onWeightKey = viewModel::weightKey,
+            onConfirmWeight = viewModel::confirmWeight,
+            onCancelWeight = { viewModel.cancelWeightEntry("cancel") },
         )
         setContent {
             AccelerateTheme {
@@ -117,6 +122,10 @@ class MainActivity : ComponentActivity() {
                     val shareRequest = viewModel.ui.shareRequest
                     LaunchedEffect(shareRequest) {
                         if (shareRequest != null) openShareDialog(shareRequest)
+                    }
+                    // Story 72 (F5): the back key closes an open number pad like "Abbrechen"
+                    BackHandler(enabled = viewModel.ui.weightEntry != null) {
+                        viewModel.cancelWeightEntry("back")
                     }
                     SensorScreen(
                         ui = viewModel.ui,

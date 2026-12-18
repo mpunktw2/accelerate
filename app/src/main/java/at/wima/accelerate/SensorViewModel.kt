@@ -27,9 +27,12 @@ import at.wima.accelerate.measurement.CsvExport
 import at.wima.accelerate.measurement.ExportInfo
 import at.wima.accelerate.measurement.JumpDetector
 import at.wima.accelerate.measurement.LastMeasurementStore
+import at.wima.accelerate.measurement.Power
 import at.wima.accelerate.measurement.Recording
 import at.wima.accelerate.measurement.VelocityTracker
 import at.wima.accelerate.measurement.View
+import at.wima.accelerate.measurement.Weight
+import at.wima.accelerate.measurement.WeightEntry
 import at.wima.accelerate.measurement.curves
 import at.wima.accelerate.sensor.RateResult
 import at.wima.accelerate.sensor.RateSetup
@@ -101,6 +104,10 @@ data class UiState(
     val shareAvailable: Boolean = false,
     /** The CSV file is being written in the background. */
     val shareRunning: Boolean = false,
+    /** Story 72: weight of the barbell (Hanteltraining), kept across restarts. */
+    val weight: Weight = Weight.FIRST_START,
+    /** Story 72: the number pad is open with this text; null = closed. Never open while measuring. */
+    val weightEntry: WeightEntry? = null,
     /** File ready: the activity opens the share dialog and reports back ([SensorViewModel.onShareOpened]). */
     val shareRequest: ShareRequest? = null,
 )
@@ -153,6 +160,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     private val connectionStore = ConnectionStore(app)
     private val viewStore = ViewStore(app)
     private val rateStore = RateStore(app)
+    private val weightStore = WeightStore(app)
 
     /** "Trennen" was tapped: no automatic connect until "Verbinden" or "Start" (kept across restarts). */
     var manualDisconnect: Boolean = connectionStore.loadManualDisconnect()
@@ -236,9 +244,15 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         loadCalibration()
         loadDisplay()
         loadView()
+        // Story 72 (F9): the empty axis fits the shown curves (P: −500 … 2000 W); a restored measurement overrides it
+        yAxis.reset(shownCurves(ui.visible))
+        ui = ui.copy(yRange = yAxis.range)
+        logDefaultY()
         loadRate()
         // Story 62: after view and display, which decide whether and how the measurement is shown
         loadLastMeasurement()
+        // Story 72: last, so a message about an unusable stored weight is the one shown
+        loadWeight()
     }
 
     // ------------------------------------------------------------------ actions from the activity
@@ -569,6 +583,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             Log.i(LOG_TAG, "MEAS start ignored, sensor settings change running")
             return
         }
+        // Story 72: the number pad never stays open during a measurement
+        closeWeightEntry("start")
         recording = Recording(ui.view.curves)
         val info = newExportInfo()
         exportInfo = info
@@ -578,7 +594,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         jumpDetector = if (ui.view == View.JUMP) JumpDetector(effectiveRate().hz.toDouble()) else null
         if (jumpDetector != null) Log.i(LOG_TAG, "JUMP start rate=${effectiveRate().hz}")
         if (velocity != null) Log.i(LOG_TAG, "VEL start rate=${ui.rate.hz} state=\"${info.rateText}\"")
-        yAxis.reset()
+        info.weight?.let { Log.i(LOG_TAG, "WEIGHT measurement weight_kg=${it.logText()}") }
+        yAxis.reset(shownCurves(ui.visible))
         val calibrated = when {
             ui.view != View.DEFAULT -> "not_used"
             calibration != null -> "yes"
@@ -781,7 +798,9 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             View.BARBELL -> {
                 val tracker = velocity ?: return
                 val step = tracker.next(reading)
-                rec.add(reading, doubleArrayOf(step.v))
+                // Story 72: v, f and P with the weight fixed at the start
+                val weight = requireNotNull(exportInfo?.weight) { "Hanteltraining measurement without weight" }
+                rec.add(reading, doubleArrayOf(step.v, step.f, Power.of(weight.kg, step.f, step.v)))
                 for (e in step.events) onVelocityEvent(e, tracker)
             }
             // Story 53: |a| of the raw accelerations, no calibration, no attitude
@@ -903,6 +922,11 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     }
 
     fun toggleCurve(curve: Curve) {
+        // Story 72: Hanteltraining shows exactly one curve (v or P); the toggle selects it
+        if (curve.view.exclusiveCurves) {
+            selectCurve(curve)
+            return
+        }
         val visible = when (val t = CurveVisibility.toggle(ui.visible, curve)) {
             is CurveVisibility.Toggle.Changed -> t.visible
             CurveVisibility.Toggle.LastVisible -> {
@@ -915,6 +939,21 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         }
         val saved = displayStore.save(visible)
         Log.i(LOG_TAG, "DISPLAY save visible=${visible.joinToString(",") { it.key }} ok=$saved")
+        yAxis.recompute(recording, shownCurves(visible))
+        logDefaultY()
+        ui = ui.copy(visible = visible, yRange = yAxis.range, chartVersion = ui.chartVersion + 1)
+    }
+
+    private fun selectCurve(curve: Curve) {
+        val visible = when (val s = CurveVisibility.select(ui.visible, curve)) {
+            is CurveVisibility.Select.Changed -> s.visible
+            CurveVisibility.Select.AlreadySelected -> {
+                Log.i(LOG_TAG, "DISPLAY select ignored curve=${curve.key} reason=already_selected")
+                return
+            }
+        }
+        val saved = displayStore.save(visible)
+        Log.i(LOG_TAG, "DISPLAY select curve=${curve.key} visible=${visible.joinToString(",") { it.key }} ok=$saved")
         yAxis.recompute(recording, shownCurves(visible))
         logDefaultY()
         ui = ui.copy(visible = visible, yRange = yAxis.range, chartVersion = ui.chartVersion + 1)
@@ -993,7 +1032,13 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
     private fun stoppedDuration(): Double? = if (ui.measuring) null else recording?.durationS()
 
     private fun logDefaultY() {
-        if (yAxis.isDefault) Log.i(LOG_TAG, "DISPLAY y axis default -1..+1 (no visible curve with data)")
+        if (!yAxis.isDefault) return
+        if (yAxis.range == YAxis.DEFAULT) {
+            Log.i(LOG_TAG, "DISPLAY y axis default -1..+1 (no visible curve with data)")
+        } else {
+            // Story 72 (F9): power axis without data
+            Log.i(LOG_TAG, "DISPLAY y axis default ${yAxis.range.min}..${yAxis.range.max} (power, no data)")
+        }
     }
 
     private fun loadDisplay() {
@@ -1004,11 +1049,15 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             " (first start: ${loaded.notStored.joinToString(",") { it.key }})"
         }
         Log.i(LOG_TAG, "DISPLAY load visible=${loaded.visible.joinToString(",") { it.key }}$notStored")
-        if (loaded.repairedViews.isNotEmpty()) {
+        if (loaded.repairedViews.isNotEmpty() || loaded.narrowedViews.isNotEmpty()) {
             // Story 58, addendum 3: save the corrected selection at once, so this happens (and is logged) only once
             val saved = displayStore.save(loaded.visible)
             for (view in loaded.repairedViews) {
                 Log.i(LOG_TAG, "DISPLAY load view=${view.key} had no visible curve stored -> first-start curves, saved ok=$saved")
+            }
+            // Story 72: an exclusive view keeps one curve
+            for (view in loaded.narrowedViews) {
+                Log.i(LOG_TAG, "DISPLAY load view=${view.key} had several visible curves stored -> first one kept, saved ok=$saved")
             }
         }
         ui = ui.copy(visible = loaded.visible)
@@ -1031,10 +1080,11 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             )
             return
         }
+        closeWeightEntry("view_change")
         val discarded = recording != null
         recording = null
         exportInfo = null
-        yAxis.reset()
+        yAxis.reset(ui.visible.filter { it.view == view }.toSet())
         val saved = viewStore.save(view)
         Log.i(
             LOG_TAG,
@@ -1148,7 +1198,7 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         val reason = when {
             ui.measuring -> "measuring"
             procedure != null -> "calibrating"
-            startPending -> "start_pending"
+            ui.startPending -> "start_pending"
             ui.phase == Phase.CONNECTING -> "connecting"
             ui.rateChangeRunning -> "change_running"
             else -> null
@@ -1260,6 +1310,140 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         }
     }
 
+    // ------------------------------------------------------------------ weight of the barbell (Story 72)
+
+    private fun loadWeight() {
+        val weight = when (val r = weightStore.load()) {
+            WeightStore.Loaded.None -> {
+                Log.i(LOG_TAG, "WEIGHT load ${Weight.FIRST_START.logText()} kg (first start)")
+                Weight.FIRST_START
+            }
+            is WeightStore.Loaded.Ok -> {
+                Log.i(LOG_TAG, "WEIGHT load ${r.weight.logText()} kg")
+                r.weight
+            }
+            is WeightStore.Loaded.Invalid -> {
+                Log.i(LOG_TAG, "WEIGHT load invalid value=${r.value} -> ${Weight.FIRST_START.logText()} kg")
+                ui = ui.copy(message = UiMessage.error("$WEIGHT_STORED_INVALID_TEXT – ${Weight.FIRST_START.text()} kg gesetzt"))
+                logMessage(ui.message)
+                Weight.FIRST_START
+            }
+        }
+        ui = ui.copy(weight = weight)
+    }
+
+    /** Reason why the weight must not change now; null when it may. */
+    private fun weightLockReason(): String? = when {
+        ui.view != View.BARBELL -> "view_${ui.view.key}"
+        ui.measuring -> "measuring"
+        ui.startPending -> "start_pending"
+        else -> null
+    }
+
+    /** Tap on the weight button: opens the number pad with the current weight. */
+    fun openWeightEntry() {
+        val reason = weightLockReason()
+        if (reason != null) {
+            Log.i(LOG_TAG, "WEIGHT entry ignored reason=$reason")
+            return
+        }
+        if (ui.weightEntry != null) return
+        ui = ui.copy(weightEntry = WeightEntry.open(ui.weight))
+        Log.i(LOG_TAG, "WEIGHT entry open weight_kg=${ui.weight.logText()}")
+    }
+
+    /** One key of the number pad: a digit, [WeightEntry.COMMA] or [KEY_BACKSPACE]. */
+    fun weightKey(key: Char) {
+        val entry = ui.weightEntry
+        val reason = if (entry == null) "closed" else weightLockReason()
+        if (entry == null || reason != null) {
+            Log.i(LOG_TAG, "WEIGHT key ignored key=$key reason=$reason")
+            return
+        }
+        val result = when (key) {
+            KEY_BACKSPACE -> entry.backspace()
+            WeightEntry.COMMA -> entry.comma()
+            else -> entry.digit(key)
+        }
+        when (result) {
+            is WeightEntry.Key.Changed -> ui = ui.copy(weightEntry = result.entry)
+            is WeightEntry.Key.Ignored -> Log.i(LOG_TAG, "WEIGHT key ignored key=$key reason=${result.reason}")
+        }
+    }
+
+    /** "Abbrechen" or the back key (F5): closes the pad, the weight stays. */
+    fun cancelWeightEntry(reason: String) = closeWeightEntry(reason)
+
+    private fun closeWeightEntry(reason: String) {
+        if (ui.weightEntry == null) return
+        ui = ui.copy(weightEntry = null)
+        Log.i(LOG_TAG, "WEIGHT entry closed reason=$reason")
+    }
+
+    /** "Übernehmen": invalid → message, the pad stays open; valid → save, then P of the stopped measurement anew. */
+    fun confirmWeight() {
+        val entry = ui.weightEntry
+        val lock = weightLockReason()
+        if (entry == null || lock != null) {
+            Log.i(LOG_TAG, "WEIGHT confirm ignored reason=${lock ?: "closed"}")
+            return
+        }
+        val weight = when (val p = entry.parse()) {
+            is WeightEntry.Parsed.Ok -> p.weight
+            is WeightEntry.Parsed.Invalid -> {
+                Log.i(LOG_TAG, "WEIGHT entry invalid text=\"${entry.text}\" reason=${p.key}")
+                ui = ui.copy(message = UiMessage.error("$WEIGHT_INVALID_TEXT – ${p.reasonDe}"))
+                logMessage(ui.message)
+                return
+            }
+        }
+        ui = ui.copy(weightEntry = null)
+        if (weight == ui.weight) {
+            Log.i(LOG_TAG, "WEIGHT unchanged ${weight.logText()} kg")
+            return
+        }
+        val saved = weightStore.save(weight)
+        Log.i(LOG_TAG, "WEIGHT set ${weight.logText()} kg saved ok=$saved")
+        ui = ui.copy(weight = weight)
+        if (!saved) {
+            ui = ui.copy(message = UiMessage.error(WEIGHT_NOT_SAVED_TEXT))
+            logMessage(ui.message)
+        }
+        recomputePower(weight)
+    }
+
+    /** Story 72, decision 3: P of the stopped measurement with the new weight; shown, saved and shared from now on. */
+    private fun recomputePower(weight: Weight) {
+        val rec = recording
+        val info = exportInfo
+        if (rec == null || info == null || info.view != View.BARBELL) {
+            Log.i(LOG_TAG, "WEIGHT recompute skipped reason=no_measurement")
+            return
+        }
+        val p = DoubleArray(rec.size) { Power.of(weight.kg, rec.value(Curve.F, it), rec.value(Curve.V, it)) }
+        // A new recording: the old one may still be written in the background (last measurement, share)
+        val newRec = rec.withValues(Curve.P, p)
+        val newInfo = info.copy(weight = weight)
+        recording = newRec
+        exportInfo = newInfo
+        yAxis.recompute(newRec, shownCurves(ui.visible))
+        logDefaultY()
+        Log.i(
+            LOG_TAG,
+            String.format(
+                Locale.ROOT, "WEIGHT recompute n=%d weight_kg=%s p_min_w=%.1f p_max_w=%.1f",
+                newRec.size, weight.logText(), newRec.min(Curve.P), newRec.max(Curve.P),
+            ),
+        )
+        ui = ui.copy(
+            message = UiMessage.info("Leistung neu berechnet mit ${weight.text()} kg"),
+            yRange = yAxis.range,
+            chartVersion = ui.chartVersion + 1,
+        )
+        logMessage(ui.message)
+        saveLastMeasurement(newRec, newInfo)
+    }
+
     // ------------------------------------------------------------------ share (Story 50)
 
     /** Head values fixed at the start: wall-clock time, profile, rate, calibration (Default), bandwidth. */
@@ -1278,6 +1462,8 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
             calibration = if (view == View.DEFAULT) calibration else null,
             curveLabels = view.curves.map { app.getString(it.buttonLabel) },
             endText = "läuft",
+            // Story 72: fixed for the whole measurement (the weight is locked while measuring)
+            weight = if (view == View.BARBELL) ui.weight else null,
         )
     }
 
@@ -1442,6 +1628,15 @@ class SensorViewModel(app: Application) : AndroidViewModel(app), Wt901BleClient.
         /** Story 62: messages about the stored last measurement. */
         const val LAST_UNREADABLE_TEXT = "Letzte Messung nicht lesbar – verworfen"
         const val LAST_NOT_SAVED_TEXT = "Letzte Messung nicht gespeichert – geht beim Schließen der App verloren"
+
+        /** Story 72: weight of the barbell. */
+        const val WEIGHT_INVALID_TEXT = "Ungültiges Gewicht"
+        const val WEIGHT_STORED_INVALID_TEXT = "Gespeichertes Gewicht ungültig"
+        const val WEIGHT_NOT_SAVED_TEXT =
+            "Gewicht übernommen, aber Speichern fehlgeschlagen – gilt nur bis zum Schließen der App"
+
+        /** Key of the number pad that deletes the last character. */
+        const val KEY_BACKSPACE = '\b'
 
         /** Start time in the message after loading, e.g. "24.11. 10:08". */
         private val LAST_START_FORMAT = DateTimeFormatter.ofPattern("dd.MM. HH:mm", DE)

@@ -2,6 +2,7 @@ package at.wima.accelerate.measurement
 
 import androidx.annotation.StringRes
 import at.wima.accelerate.R
+import at.wima.accelerate.chart.YAxis
 import at.wima.accelerate.sensor.Sample
 import at.wima.accelerate.sensor.SensorReading
 import kotlin.math.abs
@@ -12,21 +13,32 @@ import kotlin.math.sqrt
  * text of the curve toggle (Story 58, R11): one letter = one axis, several letters = magnitude of these axes.
  * [csvColumn] is the column name in the CSV export with the unit (Story 51: "v_m/s" although the button says "Z").
  */
-/** [inChart] false: recorded and exported, but not drawn and without a toggle (Story 53, addendum 1: |a|). */
+/**
+ * [inChart] false: recorded and exported, but not drawn and without a toggle (Story 53, addendum 1: |a|).
+ * [csvDecimals]: decimals of the CSV column (Story 72: P with 1). [minYRange]: smallest y range in the unit of the curve.
+ */
 enum class Curve(
     val key: String,
     @StringRes val buttonLabel: Int,
     val view: View,
     val csvColumn: String,
     val inChart: Boolean = true,
+    val csvDecimals: Int = CsvExport.ACCEL_DECIMALS,
+    val minYRange: Double = YAxis.MIN_RANGE,
 ) {
     AX("ax", R.string.curve_x, View.DEFAULT, "X_g"),
     AY("ay", R.string.curve_y, View.DEFAULT, "Y_g"),
     AZ("az", R.string.curve_z, View.DEFAULT, "Z_g"),
     ARES("ares", R.string.curve_xyz, View.DEFAULT, "XYZ_g"),
 
-    /** Vertical velocity of the barbell in m/s (Story 51, [VelocityTracker]). */
-    V("v", R.string.curve_z, View.BARBELL, "v_m/s"),
+    /** Vertical velocity of the barbell in m/s (Story 51, [VelocityTracker]); button "v" since Story 72. */
+    V("v", R.string.curve_v, View.BARBELL, "v_m/s"),
+
+    /** Specific force in m/s² (Story 72, [Power.specificForce]): recorded and exported, not drawn. */
+    F("f", R.string.curve_f, View.BARBELL, "f_m/s2", inChart = false),
+
+    /** Power in W = weight · f · v (Story 72, [Power.of]). */
+    P("p", R.string.curve_p, View.BARBELL, "P_W", csvDecimals = 1, minYRange = YAxis.MIN_RANGE_POWER_W),
 
     /** Magnitude of the three raw accelerations, no calibration, no attitude (Story 53): input of the jump detection. */
     AABS("aabs", R.string.curve_xyz, View.JUMP, "XYZ_g", inChart = false),
@@ -110,6 +122,28 @@ class Recording(val curves: List<Curve> = View.DEFAULT.curves) {
         data[k][i] = v
         if (v < min[k]) min[k] = v
         if (v > max[k]) max[k] = v
+    }
+
+    /**
+     * A new recording with the values of [curve] replaced by [values] (Story 72: P with another weight); built with
+     * [add] in the original order, so min and max are exact and all other values bit-identical. This one is unchanged.
+     */
+    fun withValues(curve: Curve, values: DoubleArray): Recording {
+        require(values.size == size) { "expected $size values for ${curve.key}, got ${values.size}" }
+        val k = index(curve)
+        val copy = Recording(curves)
+        val row = DoubleArray(curves.size)
+        for (i in 0 until size) {
+            for (c in curves.indices) row[c] = if (c == k) values[i] else data[c][i]
+            val base = i * RAW_COUNT
+            val reading = SensorReading(
+                Sample(arrival[i], raw[base].toDouble(), raw[base + 1].toDouble(), raw[base + 2].toDouble()),
+                raw[base + 3].toDouble(), raw[base + 4].toDouble(), raw[base + 5].toDouble(),
+                raw[base + 6].toDouble(), raw[base + 7].toDouble(), raw[base + 8].toDouble(),
+            )
+            copy.add(reading, row)
+        }
+        return copy
     }
 
     /** Value of [curve] at sample [i]; an index outside 0 until [size] is a programming error. */

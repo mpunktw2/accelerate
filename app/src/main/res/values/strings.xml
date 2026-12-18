@@ -35,6 +35,20 @@
     <string name="curve_z">Z</string>
     <string name="curve_xy">XY</string>
     <string name="curve_xyz">XYZ</string>
+    <!-- Story 72: Hanteltraining v / P; f is not drawn (label only in the saved measurement) -->
+    <string name="curves_heading_power">Leistung</string>
+    <string name="curve_v">v</string>
+    <string name="curve_p">P</string>
+    <string name="curve_f">f</string>
+
+    <!-- Story 72: weight of the barbell and number pad -->
+    <string name="weight_heading">Gewicht der Hantel</string>
+    <string name="weight_value">%1$s kg</string>
+    <string name="weight_edit">Gewicht ändern</string>
+    <string name="button_apply">Übernehmen</string>
+    <string name="key_backspace">Löschen</string>
+    <string name="key_backspace_symbol">⌫</string>
+    <string name="key_comma">,</string>
 
     <!-- Sample rate (Story 47) -->
     <string name="rate_heading">Abtastrate</string>
@@ -48,6 +62,7 @@
     <!-- Chart axis titles -->
     <string name="axis_acceleration">a [g]</string>
     <string name="axis_velocity">v [m/s]</string>
+    <string name="axis_power">P [W]</string>
     <string name="axis_distance">s [cm]</string>
     <string name="axis_time">t [s]</string>
 

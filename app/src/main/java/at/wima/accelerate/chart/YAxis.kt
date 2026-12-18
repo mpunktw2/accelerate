@@ -11,7 +11,8 @@ data class YRange(val min: Double, val max: Double) {
 /**
  * y axis rules: 10 % margin, at least a range of 2 (g or m/s, symmetric), only visible curves.
  * Live the range only grows ([grow]); toggling a curve or stopping determines it anew ([recompute]).
- * Pure Kotlin.
+ * Story 72, power P (W): at least [MIN_RANGE_POWER_W]; the bottom reaches at most as far down as the top is high
+ * ([forPower]); without data [DEFAULT_POWER]. Pure Kotlin.
  */
 class YAxis {
     var range: YRange = DEFAULT
@@ -21,8 +22,9 @@ class YAxis {
     var isDefault: Boolean = true
         private set
 
-    fun reset() {
-        range = DEFAULT
+    /** Default range for the [visible] curves: [DEFAULT_POWER] when P is shown (Story 72), else [DEFAULT]. */
+    fun reset(visible: Set<Curve> = emptySet()) {
+        range = defaultFor(visible)
         isDefault = true
     }
 
@@ -37,7 +39,7 @@ class YAxis {
     fun recompute(rec: Recording?, visible: Set<Curve>) {
         val req = required(rec, visible)
         if (req == null) {
-            reset()
+            reset(visible)
         } else {
             range = req
             isDefault = false
@@ -49,15 +51,46 @@ class YAxis {
         const val MIN_RANGE = 2.0
         val DEFAULT = YRange(-1.0, 1.0)
 
-        /** Range for the data min/max: 10 % margin; below 2 extended symmetrically to exactly 2 (g or m/s). */
-        fun forData(dataMin: Double, dataMax: Double): YRange {
+        /** Story 72 (F6): smallest range of the power axis in W. */
+        const val MIN_RANGE_POWER_W = 200.0
+
+        /** Story 72 (F9): power axis without data, in W. */
+        val DEFAULT_POWER = YRange(-500.0, 2000.0)
+
+        fun defaultFor(visible: Set<Curve>): YRange = if (Curve.P in visible) DEFAULT_POWER else DEFAULT
+
+        /**
+         * Range for the data min/max: 10 % margin; below [minRange] extended symmetrically to exactly [minRange]
+         * (default 2 g or m/s).
+         */
+        fun forData(dataMin: Double, dataMax: Double, minRange: Double = MIN_RANGE): YRange {
             val span = dataMax - dataMin
-            if (span < MIN_RANGE) {
-                val pad = (MIN_RANGE - span) / 2
+            if (span < minRange) {
+                val pad = (minRange - span) / 2
                 return YRange(dataMin - pad, dataMax + pad)
             }
             val margin = span * MARGIN_FRACTION
             return YRange(dataMin - margin, dataMax + margin)
+        }
+
+        /**
+         * Story 72 (F6, Nachtrag 1), power: top = data max + 10 % of the data max (positive part only);
+         * bottom = max(bottom of [forData], −top), so strongly negative power (lowering, setting down) runs out at the
+         * bottom; below [MIN_RANGE_POWER_W] extended symmetrically. With a data max at or below 0 the rule has no
+         * meaning: [forData] unchanged.
+         */
+        fun forPower(dataMin: Double, dataMax: Double): YRange {
+            val r = forData(dataMin, dataMax, MIN_RANGE_POWER_W)
+            if (dataMax <= 0.0) return r
+            var hi = dataMax + dataMax * MARGIN_FRACTION
+            var lo = maxOf(r.min, -hi)
+            val width = hi - lo
+            if (width < MIN_RANGE_POWER_W) {
+                val pad = (MIN_RANGE_POWER_W - width) / 2
+                lo -= pad
+                hi += pad
+            }
+            return YRange(lo, hi)
         }
 
         /** Required range over the visible curves; null without visible curves or data. */
@@ -69,7 +102,9 @@ class YAxis {
                 lo = minOf(lo, rec.min(c)!!)
                 hi = maxOf(hi, rec.max(c)!!)
             }
-            return forData(lo, hi)
+            // Story 72: P is the only visible curve of Hanteltraining when shown (exclusive view)
+            if (Curve.P in visible) return forPower(lo, hi)
+            return forData(lo, hi, visible.maxOf { it.minYRange })
         }
     }
 }

@@ -44,8 +44,11 @@ class VelocityTracker(private val rateHz: Int) {
         class Resumed(val index: Int) : Event()
     }
 
-    /** Velocity of one sample and what happened at this sample (usually nothing). */
-    class Step(val v: Double, val events: List<Event>)
+    /**
+     * Velocity of one sample, its specific force [f] in m/s² (Story 72, [Power.specificForce]) and what happened at
+     * this sample (usually nothing).
+     */
+    class Step(val v: Double, val f: Double, val events: List<Event>)
 
     /** Number of values a rest needs before it is confirmed. */
     val restSamples: Int = ceil(REST_MIN_S * rateHz - 1e-9).toInt()
@@ -122,7 +125,8 @@ class VelocityTracker(private val rateHz: Int) {
             val g = gravity
             if (g != null) v += (au - g) * STANDARD_GRAVITY / rateHz
         }
-        return Step(v, events)
+        // Story 72: f with the g_rest in effect for this sample (the same one v used); v itself is not touched
+        return Step(v, Power.specificForce(au, gravity), events)
     }
 
     /** Angle between the summed directions of a and u over the last [restSamples] values. */

@@ -2,7 +2,8 @@ package at.wima.accelerate.measurement
 
 /**
  * Rule "at least one curve visible" per view (Story 58, addendum 2). Pure Kotlin.
- * Only views with curves (Default, Hanteltraining) are concerned; "Rohwerte" has none.
+ * Only views with curves (Default, Hanteltraining) are concerned; "Rohwerte" has none. Hanteltraining shows exactly
+ * one curve ([View.exclusiveCurves], [select], Story 72).
  */
 object CurveVisibility {
 
@@ -22,10 +23,31 @@ object CurveVisibility {
         return Toggle.Changed(visible - curve)
     }
 
-    /** Result of [repair]: [visible] with every view showing at least one curve; [repairedViews] got [firstStart]. */
-    class Repaired(val visible: Set<Curve>, val repairedViews: List<View>)
+    sealed class Select {
+        /** [curve] is now the only visible curve of its view. */
+        class Changed(val visible: Set<Curve>) : Select()
 
-    /** A view without any visible curve gets the curves of [firstStart] that belong to it. */
+        /** [curve] was already the selected one: nothing changes. */
+        object AlreadySelected : Select()
+    }
+
+    /** Story 72: in a view with [View.exclusiveCurves], [curve] becomes its only visible curve. */
+    fun select(visible: Set<Curve>, curve: Curve): Select {
+        val ofView = curve.view.curves
+        if (curve in visible && ofView.none { it != curve && it in visible }) return Select.AlreadySelected
+        return Select.Changed(visible - ofView.toSet() + curve)
+    }
+
+    /**
+     * Result of [repair]: [visible] with every view showing at least one curve; [repairedViews] got [firstStart];
+     * [narrowedViews] are exclusive views that had more than one visible curve (Story 72).
+     */
+    class Repaired(val visible: Set<Curve>, val repairedViews: List<View>, val narrowedViews: List<View> = emptyList())
+
+    /**
+     * A view without any visible curve gets the curves of [firstStart] that belong to it. Story 72: an exclusive view
+     * with more than one visible curve keeps only the first of them in the order of [Curve].
+     */
     fun repair(visible: Set<Curve>, firstStart: Set<Curve>): Repaired {
         var result = visible
         val repaired = mutableListOf<View>()
@@ -35,6 +57,14 @@ object CurveVisibility {
             result = result + firstStart.filter { it.view == view }
             repaired += view
         }
-        return Repaired(result, repaired)
+        val narrowed = mutableListOf<View>()
+        for (view in View.entries) {
+            if (!view.exclusiveCurves) continue
+            val shown = view.curves.filter { it in result }
+            if (shown.size <= 1) continue
+            result = result - shown.drop(1).toSet()
+            narrowed += view
+        }
+        return Repaired(result, repaired, narrowed)
     }
 }

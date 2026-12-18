@@ -22,13 +22,18 @@ import java.util.zip.CheckedOutputStream
  * Binary file of the last stopped measurement (Story 62): [ExportInfo] and [Recording] without any loss.
  * Layout (big endian, DataOutputStream): magic "ACLM", version, ExportInfo, curve keys, size, per sample the arrival
  * time, the curve values (raw double bits) and the nine raw values (raw float bits), then CRC32 over all bytes before.
+ * Version 2 (Story 72): after the end text the weight (flag + Int in 1/100 kg). Version 1 is still read (no weight);
+ * a Hanteltraining file of version 1 does not match the curves v, f, p and is unreadable (decision 8, F2 (a)).
  * The recording is rebuilt with [Recording.add] in the original order, so min/max and the rate are bit-identical.
  * Pure Kotlin.
  */
 object MeasurementFile {
     /** "ACLM" */
     const val MAGIC = 0x41434C4D
-    const val VERSION = 1
+    const val VERSION = 2
+
+    /** Versions [read] accepts (Story 72, F2 (a)). */
+    private val READABLE_VERSIONS = 1..VERSION
 
     /** Magic, version and CRC: a shorter file cannot be valid. */
     private const val MIN_BYTES = 4 + 4 + 8
@@ -76,6 +81,9 @@ object MeasurementFile {
         d.writeInt(info.curveLabels.size)
         for (label in info.curveLabels) d.writeUTF(label)
         d.writeUTF(info.endText)
+        val weight = info.weight
+        d.writeBoolean(weight != null)
+        d.writeInt(weight?.hundredthsKg ?: 0)
 
         d.writeInt(rec.curves.size)
         for (curve in rec.curves) d.writeUTF(curve.key)
@@ -101,13 +109,15 @@ object MeasurementFile {
             val magic = d.readInt()
             if (magic != MAGIC) return unreadable("bad_magic", String.format(Locale.ROOT, "found=0x%08X", magic))
             val version = d.readInt()
-            if (version != VERSION) return unreadable("unknown_version", "found=$version expected=$VERSION")
+            if (version !in READABLE_VERSIONS) {
+                return unreadable("unknown_version", "found=$version expected=$READABLE_VERSIONS")
+            }
             val crc = CRC32().apply { update(bytes, 0, bytes.size - CRC_BYTES) }.value
             val stored = DataInputStream(ByteArrayInputStream(bytes, bytes.size - CRC_BYTES, CRC_BYTES)).readLong()
             if (crc != stored) {
                 return unreadable("crc_mismatch", String.format(Locale.ROOT, "stored=%08X computed=%08X", stored, crc))
             }
-            readContent(d)
+            readContent(d, version)
         } catch (e: EOFException) {
             unreadable("truncated", "bytes=${bytes.size}")
         } catch (e: IOException) {
@@ -120,7 +130,7 @@ object MeasurementFile {
     }
 
     /** Everything after magic and version; the CRC is already checked. */
-    private fun readContent(d: DataInputStream): ReadResult {
+    private fun readContent(d: DataInputStream, version: Int): ReadResult {
         val appVersion = d.readUTF()
         val epochSecond = d.readLong()
         val nano = d.readInt()
@@ -147,6 +157,15 @@ object MeasurementFile {
         }
         val curveLabels = List(labelCount) { d.readUTF() }
         val endText = d.readUTF()
+        var weight: Weight? = null
+        if (version >= 2) {
+            val hasWeight = d.readBoolean()
+            val stored = d.readInt()
+            if (hasWeight) {
+                weight = Weight.ofStored(stored) ?: return unreadable("bad_weight", "weight_hundredths_kg=$stored")
+            }
+        }
+        if (view == View.BARBELL && weight == null) return unreadable("no_weight", "view=${view.key} version=$version")
 
         val curveCount = d.readInt()
         if (curveCount != view.curves.size) {
@@ -189,6 +208,7 @@ object MeasurementFile {
             calibration = calibration,
             curveLabels = curveLabels,
             endText = endText,
+            weight = weight,
         )
         return ReadResult.Ok(info, rec)
     }

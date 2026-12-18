@@ -10,9 +10,15 @@ class DisplayStore(context: Context) {
 
     /**
      * Visible curves; [notStored] are the curves without stored value, they got their first-start value;
-     * [repairedViews] had no visible curve stored and got their first-start curves (Story 58, addendum 2).
+     * [repairedViews] had no visible curve stored and got their first-start curves (Story 58, addendum 2);
+     * [narrowedViews] are exclusive views that had more than one visible curve stored (Story 72).
      */
-    class Loaded(val visible: Set<Curve>, val notStored: List<Curve>, val repairedViews: List<View>)
+    class Loaded(
+        val visible: Set<Curve>,
+        val notStored: List<Curve>,
+        val repairedViews: List<View>,
+        val narrowedViews: List<View> = emptyList(),
+    )
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -33,14 +39,15 @@ class DisplayStore(context: Context) {
 
         /**
          * Visible curves from the stored values ([stored] null = no value): a curve without stored value gets its
-         * [FIRST_START] value; a view without any visible curve gets its [FIRST_START] curves. Pure function.
+         * [FIRST_START] value; a view without any visible curve gets its [FIRST_START] curves; an exclusive view with
+         * several keeps the first (Story 72). Pure function.
          */
         fun resolve(stored: (Curve) -> Boolean?): Loaded {
             val notStored = Curve.entries.filter { stored(it) == null }
             // Curves outside the chart are never visible (Story 53, addendum 1)
             val visible = Curve.entries.filter { it.inChart && (stored(it) ?: (it in FIRST_START)) }.toSet()
             val repaired = CurveVisibility.repair(visible, FIRST_START)
-            return Loaded(repaired.visible, notStored, repaired.repairedViews)
+            return Loaded(repaired.visible, notStored, repaired.repairedViews, repaired.narrowedViews)
         }
     }
 }

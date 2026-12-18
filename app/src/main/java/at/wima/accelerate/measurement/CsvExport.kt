@@ -33,6 +33,8 @@ data class ExportInfo(
     val curveLabels: List<String>,
     /** How the measurement ended, e.g. "Stopp" or "Verbindung verloren". */
     val endText: String,
+    /** Weight of the barbell (Story 72); only in Hanteltraining, null in other views. */
+    val weight: Weight? = null,
 )
 
 /** Result of [CsvExport.write]: lines written (head included) and values that were not finite (written as "NaN"). */
@@ -134,7 +136,11 @@ object CsvExport {
             }
             View.BARBELL -> {
                 head("Kalibrierung", "nicht verwendet")
+                // Story 72: weight after "Kalibrierung", formula of P after the one of v
+                val w = requireNotNull(info.weight) { "Hanteltraining without weight" }
+                head("Gewicht", "${w.text()} kg")
                 head("Geschwindigkeit", velocityText())
+                head("Leistung", powerText())
             }
             View.JUMP -> head("Kalibrierung", "nicht verwendet")
             View.RAW -> throw IllegalArgumentException("no measurement in view ${info.view.key}")
@@ -164,7 +170,7 @@ object CsvExport {
                 sb.append(SEP)
                 val v = rec.value(curve, i)
                 if (!v.isFinite()) nonFinite++
-                appendFixed(sb, v, ACCEL_DECIMALS)
+                appendFixed(sb, v, curve.csvDecimals)
             }
             line(sb)
         }
@@ -179,6 +185,13 @@ object CsvExport {
             "bis zur nächsten Ruhe, u aus Roll/Pitch (Z-Y-X), " +
             "Ruhe = |w| < ${fixed(t.REST_GYRO_DPS, 0)} °/s und ||a| − 1 g| < ${fixed(t.REST_ACCEL_G, 2)} g " +
             "für mindestens ${fixed(t.REST_MIN_S, 2)} s, g_Ruhe = Mittel von a·u über die letzte Ruhe"
+    }
+
+    /** Story 72: how P is computed, in one sentence (no [SEP] inside). */
+    private fun powerText(): String {
+        val g0 = fixed(VelocityTracker.STANDARD_GRAVITY, 5)
+        return "P = m · f · v mit m = Gewicht, f = $g0 m/s² · (a·u − g_Ruhe + 1), " +
+            "vor der ersten Ruhe f = $g0 m/s² · a·u; P = 0, wo v = 0"
     }
 
     private fun vec(v: Vec3): String = listOf(v.x, v.y, v.z).joinToString(SEP.toString()) {

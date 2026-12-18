@@ -38,11 +38,13 @@ class MeasurementFileTest {
         bandwidthRegister = bandwidth,
         calibration = calibration,
         curveLabels = when (view) {
-            View.BARBELL -> listOf("Z")
+            View.BARBELL -> listOf("v", "f", "P")
             View.JUMP -> listOf("XYZ", "Z")
             else -> listOf("X", "Y", "Z", "XYZ")
         },
         endText = endText,
+        // Story 72: only Hanteltraining has a weight
+        weight = if (view == View.BARBELL) Weight(4250) else null,
     )
 
     /** Values with irregular digits, bundled arrival times, NaN and −0.0, so nothing is equal by chance. */
@@ -90,6 +92,7 @@ class MeasurementFileTest {
         assertEquals(a.bandwidthRegister, b.bandwidthRegister)
         assertEquals(a.curveLabels, b.curveLabels)
         assertEquals(a.endText, b.endText)
+        assertEquals(a.weight, b.weight)
         val ca = a.calibration
         val cb = b.calibration
         if (ca == null) {
@@ -213,15 +216,26 @@ class MeasurementFileTest {
         val full = bytes(info(View.BARBELL, null, 4, "Stopp"), recording(View.BARBELL, 5))
         full[7] = (MeasurementFile.VERSION + 1).toByte() // last byte of the version int
         assertUnreadable("unknown_version", full)
+        full[7] = 0
+        assertUnreadable("unknown_version", full)
     }
 
-    /** A barbell file with a valid checksum, [labels] and [curveKeys] as given, no samples. */
-    private fun barbellFile(labels: List<String>, curveKeys: List<String>): ByteArray {
+    /**
+     * A barbell file with a valid checksum, [labels] and [curveKeys] as given, no samples. Story 72: layout of
+     * [version]; from version 2 with the weight flag [hasWeight] and [weightHundredths].
+     */
+    private fun barbellFile(
+        labels: List<String>,
+        curveKeys: List<String>,
+        version: Int = MeasurementFile.VERSION,
+        hasWeight: Boolean = true,
+        weightHundredths: Int = 4250,
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         val crc = java.util.zip.CRC32()
         val d = DataOutputStream(java.util.zip.CheckedOutputStream(out, crc))
         d.writeInt(MeasurementFile.MAGIC)
-        d.writeInt(MeasurementFile.VERSION)
+        d.writeInt(version)
         d.writeUTF("Accelerate 55 (Dev)")
         d.writeLong(0L)
         d.writeInt(0)
@@ -237,6 +251,10 @@ class MeasurementFileTest {
         d.writeInt(labels.size)
         for (l in labels) d.writeUTF(l)
         d.writeUTF("Stopp")
+        if (version >= 2) {
+            d.writeBoolean(hasWeight)
+            d.writeInt(weightHundredths)
+        }
         d.writeInt(curveKeys.size)
         for (k in curveKeys) d.writeUTF(k)
         d.writeInt(0)
@@ -248,13 +266,64 @@ class MeasurementFileTest {
     @Test
     fun curvesNotMatchingTheViewAreUnreadable() {
         // A valid file (correct checksum) whose view says barbell but whose curve is a default one
-        assertUnreadable("curves_mismatch", barbellFile(listOf("Z"), listOf(Curve.AX.key)))
+        assertUnreadable("curves_mismatch", barbellFile(listOf("v", "f", "P"), listOf(Curve.AX.key, "f", "p")))
     }
 
     @Test
     fun barbellFileOfVersion55IsUnreadable() {
         // Story 51, rule 10: before, Hanteltraining had the curves av and ah (labels Z, XY)
         assertUnreadable("labels_mismatch", barbellFile(listOf("Z", "XY"), listOf("av", "ah")))
+    }
+
+    // ------------------------------------------------------------------ Story 72: version 2 with weight
+
+    /** [v2] as version 1: without the five weight bytes after [endText], version 1, checksum anew. */
+    private fun asVersion1(v2: ByteArray, endText: String): ByteArray {
+        val utf = ByteArrayOutputStream().also { DataOutputStream(it).writeUTF(endText) }.toByteArray()
+        val body = v2.copyOf(v2.size - 8)
+        val at = (0..body.size - utf.size).single { i -> utf.indices.all { body[i + it] == utf[it] } } + utf.size
+        assertEquals("weight flag of a view without weight", 0, body[at].toInt())
+        val v1 = body.copyOfRange(0, at) + body.copyOfRange(at + 5, body.size)
+        v1[7] = 1
+        val crc = java.util.zip.CRC32().also { it.update(v1) }
+        return v1 + ByteArrayOutputStream().also { DataOutputStream(it).writeLong(crc.value) }.toByteArray()
+    }
+
+    @Test
+    fun barbellVersion2KeepsWeightAndAllCurves() {
+        val info = info(View.BARBELL, null, 4, "Stopp").copy(weight = Weight(1))
+        val rec = recording(View.BARBELL, 40)
+        val r = readOk(bytes(info, rec))
+        assertEquals(Weight(1), r.info.weight)
+        assertEquals(listOf(Curve.V, Curve.F, Curve.P), r.recording.curves)
+        assertSameRecording(rec, r.recording)
+    }
+
+    @Test
+    fun defaultAndJumpOfVersion1AreStillRead() {
+        for (view in listOf(View.DEFAULT, View.JUMP)) {
+            val info = info(view, if (view == View.DEFAULT) calibration else null, 4, "Ende Version 1")
+            val rec = recording(view, 30)
+            val r = readOk(asVersion1(bytes(info, rec), "Ende Version 1"))
+            assertSameInfo(info, r.info)
+            assertNull(r.info.weight)
+            assertSameRecording(rec, r.recording)
+        }
+    }
+
+    @Test
+    fun barbellFileOfVersion1IsUnreadable() {
+        // Before Story 72 Hanteltraining had only v (label Z) and no weight
+        assertUnreadable("labels_mismatch", barbellFile(listOf("Z"), listOf("v"), version = 1))
+    }
+
+    @Test
+    fun barbellWithoutOrWithBadWeightIsUnreadable() {
+        val labels = listOf("v", "f", "P")
+        val keys = listOf("v", "f", "p")
+        assertUnreadable("no_weight", barbellFile(labels, keys, hasWeight = false))
+        assertUnreadable("bad_weight", barbellFile(labels, keys, weightHundredths = 0))
+        assertUnreadable("bad_weight", barbellFile(labels, keys, weightHundredths = Weight.MAX + 1))
     }
 
     @Test(expected = IllegalArgumentException::class)

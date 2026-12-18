@@ -103,6 +103,10 @@ object ChartCursor {
         Curve.AX, Curve.AY, Curve.AZ -> noNegativeZero(String.format(DE, "%+.2f g", v), "+")
         Curve.ARES, Curve.AABS -> noNegativeZero(String.format(DE, "%.2f g", v), "")
         Curve.V -> noNegativeZero(String.format(DE, "%+.2f m/s", v), "+")
+        // Story 72: not drawn, so never in the box; listed for completeness
+        Curve.F -> noNegativeZero(String.format(DE, "%+.2f m/s²", v), "+")
+        // Story 72: whole watts with sign, e.g. "+1234 W"; a value that rounds to 0 is "+0 W"
+        Curve.P -> String.format(DE, "%+d W", Math.round(v))
         Curve.S -> noNegativeZero(String.format(DE, "%.1f cm", v), "")
     }
 

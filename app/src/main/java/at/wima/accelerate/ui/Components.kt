@@ -42,6 +42,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -142,6 +145,58 @@ fun SecondaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true, 
             disabledContentColor = DisabledText,
         ),
     ) { Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
+
+/**
+ * Story 72: weight of the barbell, styled like [SecondaryButton] but 44 dp high: value in monospace bold left, pencil
+ * right. Disabled grey without border (while measuring).
+ */
+@Composable
+fun WeightButton(text: String, onClick: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(44.dp),
+        shape = ButtonShape,
+        contentPadding = PaddingValues(start = 12.dp, end = 10.dp),
+        border = if (enabled) BorderStroke(2.dp, Anthracite) else null,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = SurfaceWhite,
+            contentColor = Anthracite,
+            disabledContainerColor = DisabledBackground,
+            disabledContentColor = DisabledText,
+        ),
+    ) {
+        Text(
+            text,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            painter = painterResource(R.drawable.ic_edit),
+            contentDescription = stringResource(R.string.weight_edit),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/** Story 72: key of the number pad, white with light border, 44 dp high, monospace semi-bold 20 sp. */
+@Composable
+fun NumberPadKey(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, description: String? = null) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier
+            .height(44.dp)
+            .let { if (description == null) it else it.semantics { contentDescription = description } },
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(0.dp),
+        border = BorderStroke(1.dp, ToggleOffBorder),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = SurfaceWhite, contentColor = Anthracite),
+    ) { Text(label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, maxLines = 1) }
 }
 
 /**

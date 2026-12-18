@@ -21,7 +21,7 @@ class DisplayStoreTest {
     fun storedValuesAreKept() {
         val stored = mapOf(
             Curve.AX to true, Curve.AY to false, Curve.AZ to false, Curve.ARES to false, Curve.V to true,
-            Curve.AABS to false, Curve.S to true,
+            Curve.F to false, Curve.P to false, Curve.AABS to false, Curve.S to true,
         )
         val loaded = DisplayStore.resolve { stored[it] }
         assertEquals(setOf(Curve.AX, Curve.V, Curve.S), loaded.visible)
@@ -54,7 +54,8 @@ class DisplayStoreTest {
         val stored = mapOf(Curve.AX to false, Curve.AY to false, Curve.AZ to false, Curve.ARES to true, Curve.V to true)
         val loaded = DisplayStore.resolve { stored[it] }
         assertEquals(setOf(Curve.ARES, Curve.V, Curve.S), loaded.visible)
-        assertEquals(listOf(Curve.AABS, Curve.S), loaded.notStored)
+        // Story 72: F and P are not stored either
+        assertEquals(listOf(Curve.F, Curve.P, Curve.AABS, Curve.S), loaded.notStored)
         assertTrue(loaded.repairedViews.isEmpty())
     }
 
@@ -64,5 +65,23 @@ class DisplayStoreTest {
         val loaded = DisplayStore.resolve { if (it == Curve.AABS) true else null }
         assertTrue(Curve.AABS !in loaded.visible)
         assertTrue(Curve.S in loaded.visible)
+    }
+
+    @Test
+    fun hanteltrainingWithBothCurvesStoredKeepsV() {
+        // Story 72: exclusive view; stored values are not trusted
+        val stored = mapOf(Curve.ARES to true, Curve.V to true, Curve.P to true, Curve.S to true)
+        val loaded = DisplayStore.resolve { stored[it] }
+        assertEquals(setOf(Curve.ARES, Curve.V, Curve.S), loaded.visible)
+        assertEquals(listOf(View.BARBELL), loaded.narrowedViews)
+        assertTrue(loaded.repairedViews.isEmpty())
+    }
+
+    @Test
+    fun hanteltrainingWithPStoredKeepsP() {
+        val stored = mapOf(Curve.ARES to true, Curve.V to false, Curve.P to true, Curve.S to true)
+        val loaded = DisplayStore.resolve { stored[it] }
+        assertEquals(setOf(Curve.ARES, Curve.P, Curve.S), loaded.visible)
+        assertTrue(loaded.narrowedViews.isEmpty())
     }
 }
