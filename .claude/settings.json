@@ -8,10 +8,6 @@
       "Bash(*adb*runners_stopwatch*)",
       "Bash(*assembleRelease*)",
       "Bash(*bundleRelease*)",
-      "Bash(*keystore*)",
-      "Bash(git commit*)",
-      "Bash(git push*)",
-      "Bash(git tag*)",
       "PowerShell(*adb* push*)",
       "PowerShell(*adb* shell*rm *)",
       "PowerShell(*adb* shell*settings put*)",
@@ -19,16 +15,9 @@
       "PowerShell(*adb*runners_stopwatch*)",
       "PowerShell(*assembleRelease*)",
       "PowerShell(*bundleRelease*)",
-      "PowerShell(*keystore*)",
-      "PowerShell(git commit*)",
-      "PowerShell(git push*)",
-      "PowerShell(git tag*)",
       "Read(//s/accelerate/0pgm/res/keystore/**)",
       "Read(//s/accelerate/0pgm/res/keystore)",
-      "Read(//s/accelerate/0pgm/src/accelerate-android/keystore.properties)",
-      "Read(**/keystore.properties)",
-      "Read(**/*.jks)",
-      "Read(**/*.keystore)"
+      "Read(//s/accelerate/0pgm/src/accelerate-android/keystore.properties)"
     ]
   },
   "hooks": {
